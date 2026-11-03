@@ -33,16 +33,21 @@ if (!token) {
 }
 
 // The shared placeholder token every agent presents. Deliberately fake: it is
-// not a GitHub credential and is useless anywhere but this proxy. Read from a
-// file so it never appears in a unit file, a repo, or a process listing.
+// not a GitHub credential and is useless anywhere but this proxy. Defaults to
+// the machine-wide agent-hooks file so the same unit works on every box.
+const os = require('os');
+const gateTokenFile = process.env.CC_GATE_TOKEN_FILE
+  || path.join(os.homedir(), '.config', 'agent-hooks', 'gate-token');
 const gateToken = process.env.CC_GATE_TOKEN
-  || (process.env.CC_GATE_TOKEN_FILE ? fs.readFileSync(process.env.CC_GATE_TOKEN_FILE, 'utf8').trim() : '');
+  || (fs.existsSync(gateTokenFile) ? fs.readFileSync(gateTokenFile, 'utf8').trim() : '');
 
 // Chained into the mirror's pre-receive hook: the server-side security gate.
-const felicityGate = process.env.CC_FELICITY_GATE || '';
+const defaultFelicity = path.join(os.homedir(), '.config', 'agent-hooks', 'bin', 'felicity-gate');
+const felicityGate = process.env.CC_FELICITY_GATE
+  || (fs.existsSync(defaultFelicity) ? defaultFelicity : '');
 
 if (!gateToken) {
-  process.stderr.write('cc-proxy: no gate token. Set CC_GATE_TOKEN or CC_GATE_TOKEN_FILE.\n');
+  process.stderr.write(`cc-proxy: no gate token. Expected ${gateTokenFile} (or CC_GATE_TOKEN).\n`);
   process.exit(2);
 }
 if (felicityGate && !fs.existsSync(felicityGate)) {
