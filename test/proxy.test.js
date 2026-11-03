@@ -38,18 +38,20 @@ git(seed, ['add', '.']); git(seed, ['commit', '-q', '-m', 'chore: seed (fixture)
 git(seed, ['remote', 'add', 'origin', UP]); git(seed, ['push', '-q', 'origin', 'main']);
 
 const PORT = 8899 + Math.floor(Math.random() * 60);
+// Every agent presents the one shared placeholder token as HTTP Basic.
+const GATE_TOKEN = 'test-gate-token';
 const policy = path.join(TMP, 'policy.json');
 fs.writeFileSync(policy, JSON.stringify(require('../policy.example.json')));
 
 const proxy = spawn(process.execPath, [
   path.join(ROOT, 'bin', 'cc-proxy.js'),
   '--port', String(PORT), '--upstream', 'file://' + GH, '--data', path.join(TMP, 'data'), '--policy', policy,
-], { env: { ...process.env, CC_PAT: 'placeholder-token-for-test' }, stdio: ['ignore', 'pipe', 'pipe'] });
+], { env: { ...process.env, CC_PAT: 'placeholder-token-for-test', CC_GATE_TOKEN: GATE_TOKEN }, stdio: ['ignore', 'pipe', 'pipe'] });
 let proxyOut = '';
 proxy.stdout.on('data', (d) => { proxyOut += d.toString(); });
 proxy.stderr.on('data', (d) => { proxyOut += d.toString(); });
 
-const URL_ = `http://127.0.0.1:${PORT}/${OWNER}/${REPO}.git`;
+const URL_ = `http://gate:${GATE_TOKEN}@127.0.0.1:${PORT}/${OWNER}/${REPO}.git`;
 
 function waitForListen(cb, tries = 100) {
   const iv = setInterval(() => {

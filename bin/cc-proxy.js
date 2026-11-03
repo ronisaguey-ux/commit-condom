@@ -32,6 +32,24 @@ if (!token) {
   process.exit(2);
 }
 
+// The shared placeholder token every agent presents. Deliberately fake: it is
+// not a GitHub credential and is useless anywhere but this proxy. Read from a
+// file so it never appears in a unit file, a repo, or a process listing.
+const gateToken = process.env.CC_GATE_TOKEN
+  || (process.env.CC_GATE_TOKEN_FILE ? fs.readFileSync(process.env.CC_GATE_TOKEN_FILE, 'utf8').trim() : '');
+
+// Chained into the mirror's pre-receive hook: the server-side security gate.
+const felicityGate = process.env.CC_FELICITY_GATE || '';
+
+if (!gateToken) {
+  process.stderr.write('cc-proxy: no gate token. Set CC_GATE_TOKEN or CC_GATE_TOKEN_FILE.\n');
+  process.exit(2);
+}
+if (felicityGate && !fs.existsSync(felicityGate)) {
+  process.stderr.write(`cc-proxy: CC_FELICITY_GATE points at ${felicityGate}, which does not exist.\n`);
+  process.exit(2);
+}
+
 const port = Number(flag('--port', process.env.CC_PORT || 8877));
 const host = flag('--host', process.env.CC_HOST || '127.0.0.1');
 const upstream = flag('--upstream', process.env.CC_UPSTREAM || 'https://github.com');
@@ -39,7 +57,7 @@ const dataDir = flag('--data', process.env.CC_DATA || path.join(require('os').ho
 const policyPath = flag('--policy', process.env.CC_POLICY || '')
   ? path.resolve(String(flag('--policy', process.env.CC_POLICY))) : '';
 
-const { server, config } = createProxy({ upstream, token, dataDir, policyPath });
+const { server, config } = createProxy({ upstream, token, dataDir, policyPath, gateToken, felicityGate });
 
 server.listen(port, host, () => {
   process.stdout.write(
@@ -47,6 +65,8 @@ server.listen(port, host, () => {
     + `  upstream: ${upstream}\n`
     + `  policy:   ${policyPath || '(repo default / built-in)'}\n`
     + `  mirrors:  ${path.join(dataDir, 'mirrors')}\n`
+    + `  gate:     structure (commit-condom) + security (${felicityGate || 'DISABLED'})\n`
+    + `  token:    shared gate token required\n`
     + `  point a remote here:  git remote set-url origin http://${host}:${port}/<owner>/<repo>.git\n`
   );
 });
