@@ -66,16 +66,19 @@ const PORT = 8960 + Math.floor(Math.random() * 30);
 const proxy = spawn(process.execPath, [
   path.join(ROOT, 'bin', 'cc-proxy.js'),
   '--port', String(PORT), '--upstream', 'file://' + GH, '--data', DATA, '--policy', PERMISSIVE,
-], { env: { ...process.env, CC_PAT: 'placeholder-token-for-test' }, stdio: ['ignore', 'pipe', 'pipe'] });
+], { env: { ...process.env, CC_PAT: 'placeholder-token-for-test', CC_GATE_TOKEN: 'test-gate-token' }, stdio: ['ignore', 'pipe', 'pipe'] });
 let proxyOut = '';
 proxy.stdout.on('data', (d) => { proxyOut += d.toString(); });
 proxy.stderr.on('data', (d) => { proxyOut += d.toString(); });
 
-const URL_ = `http://127.0.0.1:${PORT}/${OWNER}/${REPO}.git`;
+const URL_ = `http://gate:test-gate-token@127.0.0.1:${PORT}/${OWNER}/${REPO}.git`;
 const clone = path.join(TMP, 'clone');
 
 function push(clone, { noVerify = false } = {}) {
-  const args = ['-C', clone, 'push', ...(noVerify ? ['--no-verify'] : []), 'origin', 'main'];
+  // The machine-wide agent hooks (core.hooksPath) must not answer for the
+  // proxy in a test: this harness measures the SERVER gate, and a client hook
+  // firing first would hide which side rejected.
+  const args = ['-c', 'core.hooksPath=/tmp/opencode/no-hooks', '-C', clone, 'push', ...(noVerify ? ['--no-verify'] : []), 'origin', 'main'];
   try { execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }); return { code: 0, out: '' }; }
   catch (e) { return { code: e.status || 1, out: String(e.stdout || '') + String(e.stderr || '') }; }
 }
