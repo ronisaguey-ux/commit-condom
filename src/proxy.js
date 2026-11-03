@@ -27,6 +27,7 @@ const http = require('http');
 const path = require('path');
 
 const { loadPolicy } = require('./config');
+const { installServerGate } = require('./server_gate');
 const CC_BIN = path.join(__dirname, '..', 'bin', 'cc.js');
 
 /** Wrap a string in a git pkt-line. */
@@ -107,8 +108,32 @@ function readBody(req, cap = 512 * 1024 * 1024) {
   });
 }
 
-function createProxy(cfg) {
-  const dataDir = cfg.dataDir || path.join(require('os').homedir(), '.commit-condom');
+/** The token a request presents, from HTTP Basic or an explicit header. */
+function presentedToken(req) {
+  const auth = req.headers['authorization'] || '';
+  const basic = /^Basic\s+(.+)$/i.exec(auth);
+  if (basic) {
+    const decoded = Buffer.from(basic[1], 'base64').toString('utf8');
+    const sep = decoded.indexOf(':');
+    // git sends <user>:<password>; the password is the gate token. A bare
+    // token in the username slot is accepted too, because a remote written as
+    // http://<token>@host/... has no password at all.
+    return sep === -1 ? decoded : (decoded.slice(sep + 1) || decoded.slice(0, sep));
+  }
+  const header = req.headers['x-gate-token'];
+  return typeof header === 'string' ? header : '';
+}
+
+/** Constant-time comparison, so the token cannot be discovered by timing it. */
+function tokenMatches(req, expected) {
+  const given = presentedToken(req);
+  const a = Buffer.from(given, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+function createProxy(cfg) {  const dataDir = cfg.dataDir || path.join(require('os').homedir(), '.commit-condom');
   const config = {
     upstream: cfg.upstream || 'https://github.com',
     token: cfg.token || '',
@@ -119,6 +144,13 @@ function createProxy(cfg) {
     // what makes the gate inescapable: the alternative — reading .condom.json out of the pushed
     // tree — would let a push that deletes that file disable its own gate.
     policyDir: cfg.policyDir || path.join(dataDir, 'policies'),
+    // The shared placeholder token every agent presents. It is deliberately
+    // fake and identical for all agents: it identifies a caller as "some agent
+    // using the gate", never as a GitHub credential. The real PAT stays here.
+    gateToken: cfg.gateToken || '',
+    // Absolute path to the Felicity CLI wrapper, chained into the mirror's
+    // pre-receive hook so the security check cannot be skipped by the client.
+    felicityGate: cfg.felicityGate || '',
     log: cfg.log || ((m) => process.stderr.write(m + '\n')),
   };
   if (!config.token) throw new Error('no upstream token: set CC_PAT (or GITHUB_PAT) before starting the proxy');
@@ -168,6 +200,12 @@ function createProxy(cfg) {
     // registry (or the machine policy), NOT from the incoming commit, so a push cannot carry
     // in a weaker policy or delete the one in force.
     await run(process.execPath, [CC_BIN, 'install-hooks', '--repo', dir, '--bare']);
+    // A machine-wide core.hooksPath (the agent pre-push gate) applies to this
+    // mirror too, and it does not merge: git would look for pre-receive inside
+    // that directory, find none, and skip the gate entirely — a push that
+    // passes the remote check by never running it. Pin the mirror to its own
+    // hooks directory, in the mirror's own config, before chaining.
+    await run('git', ['-C', dir, 'config', 'core.hooksPath', path.join(dir, 'hooks')]);
     // A `--mirror` clone also copies the machine template's CLIENT hooks (pre-push,
     // commit-msg) into the mirror. They are inert for incoming pushes, but the proxy's own
     // forward push RUNS them — and in a bare mirror there are no remote-tracking refs, so the
@@ -175,6 +213,12 @@ function createProxy(cfg) {
     // pre-receive gate has just accepted. Only pre-receive belongs on a server.
     for (const name of ['pre-push', 'commit-msg']) {
       try { fs.rmSync(path.join(dir, 'hooks', name), { force: true }); } catch { /* nothing to remove */ }
+    }
+    // Chain the security gate around commit-condom's pre-receive hook. Done
+    // after install-hooks because that call rewrites the hook from scratch.
+    if (config.felicityGate) {
+      const g = installServerGate(dir, { felicityGate: config.felicityGate });
+      if (!g.ok) throw new Error(`felicity server gate not installed: ${g.why}`);
     }
     const pol = policyFor(owner, repo);
     const mirrorPolicy = path.join(dir, 'condom.json');
@@ -228,6 +272,20 @@ function createProxy(cfg) {
   const server = http.createServer(async (req, res) => {
     const route = routeFor((req.url || '').split('?')[0]);
     if (!route) { res.writeHead(404, { 'content-type': 'text/plain' }); return res.end('commit-condom: not a git route\n'); }
+
+    // ── the shared gate token ────────────────────────────────────────────────
+    // One fake token, identical for every agent, presented as HTTP Basic. It
+    // says "this caller went through the gate", nothing more; it is not a
+    // GitHub credential and cannot be used as one. Rejecting early keeps the
+    // proxy from spending a mirror sync on a caller that will not be served.
+    if (config.gateToken && !tokenMatches(req, config.gateToken)) {
+      res.writeHead(401, {
+        'content-type': 'text/plain',
+        'www-authenticate': 'Basic realm="agent-gate"',
+      });
+      config.log(`✗ ${route.owner}/${route.repo}: rejected, missing or wrong gate token`);
+      return res.end('agent-gate: shared gate token required (see ~/.config/agent-hooks/gate-token)\n');
+    }
     const { owner, repo, path: svcPath } = route;
     const env = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
     // Hand the gate the repo's policy explicitly. The hook reads CC_POLICY before any file in
