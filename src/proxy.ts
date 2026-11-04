@@ -318,3 +318,103 @@ export function createProxy(cfg: ProxyConfigInput): ProxyHandle {
     // says "this caller went through the gate", nothing more; it is not a
     // GitHub credential and cannot be used as one. Rejecting early keeps the
     // proxy from spending a mirror sync on a caller that will not be served.
+    if (config.gateToken && !tokenMatches(req, config.gateToken)) {
+      res.writeHead(401, {
+        'content-type': 'text/plain',
+        'www-authenticate': 'Basic realm="agent-gate"',
+      });
+      config.log(`✗ ${route.owner}/${route.repo}: rejected, missing or wrong gate token`);
+      return res.end('agent-gate: shared gate token required (see ~/.config/agent-hooks/gate-token)\n');
+    }
+    const { owner, repo, path: svcPath } = route;
+    const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
+    // Hand the gate the repo's policy explicitly. The hook reads CC_POLICY before any file in
+    // the repo, so this wins even if something in the mirror tried to shadow it.
+    const pol = policyFor(owner, repo);
+    if (pol) env.CC_POLICY = pol;
+
+    // The service name comes from the URL for a POST, but from the ?service= query for the
+    // ref advertisement (whose path is just `info/refs`). Deriving it from the path for
+    // info/refs made every receive-pack advertisement look like an upload-pack one and
+    // answered 400, which the client reports only as "The requested URL returned error: 400".
+    const svcFromPath = svcPath === 'info/refs'
+      ? null
+      : svcPath;
+    const isWrite = (q?: string | null): boolean => (q || svcFromPath) === 'git-receive-pack';
+    // The protocol name and the git subcommand are NOT the same string: the protocol is
+    // git-upload-pack, the command is `git upload-pack`.
+    const subcmdFor = (q?: string | null): string => (isWrite(q) ? 'receive-pack' : 'upload-pack');
+
+    try {
+      if (svcPath === 'info/refs') {
+        const q = new URL(req.url || '', 'http://x').searchParams.get('service');
+        if (q !== 'git-upload-pack' && q !== 'git-receive-pack') {
+          res.writeHead(400, { 'content-type': 'text/plain' });
+          return res.end('unexpected service\n');
+        }
+        const subcmd = subcmdFor(q);
+        const adv = await withLock(`${owner}/${repo}`, async () => {
+          await syncMirror(owner, repo);
+          return advertise(mirrorFor(owner, repo), subcmd, env);
+        });
+        if (adv.code !== 0) {
+          config.log(`proxy: advertise failed for ${owner}/${repo}: ${redact(adv.stderr).trim().slice(0, 200)}`);
+          res.writeHead(500, { 'content-type': 'text/plain' });
+          return res.end('advertise failed\n');
+        }
+        res.writeHead(200, { 'content-type': `application/x-${q}-advertisement`, 'cache-control': 'no-cache' });
+        return res.end(Buffer.concat([pkt(`# service=${q}\n`), Buffer.from('0000'), adv.body]));
+      }
+
+      const body = await readBody(req);
+
+      if (!isWrite()) {
+        const served = await withLock(`${owner}/${repo}`, async () => {
+          await syncMirror(owner, repo);
+          return runService(mirrorFor(owner, repo), 'upload-pack', body, env);
+        });
+        res.writeHead(served.code === 0 ? 200 : 500, { 'content-type': 'application/x-git-upload-pack-result', 'cache-control': 'no-cache' });
+        return res.end(served.body);
+      }
+
+      // ── the write path ──────────────────────────────────────────────────────────────
+      const result = await withLock(`${owner}/${repo}`, async (): Promise<{ body: Buffer; forwarded: boolean; error?: string }> => {
+        await syncMirror(owner, repo);
+        const mirror = mirrorFor(owner, repo);
+        // Snapshot the refs the mirror holds (it was just synced, so this IS upstream). After the
+        // client's push, anything missing is something the client deleted - the only reliable way
+        // to know, because the receive-pack body would otherwise have to be parsed by hand.
+        const headsBefore = await refNames(mirror, 'refs/heads/');
+        const tagsBefore = await refNames(mirror, 'refs/tags/');
+        const rr = await runService(mirror, 'receive-pack', body, env);
+        if (rr.code !== 0) {
+          config.log(`✗ ${owner}/${repo}: gate rejected the push (${redact(rr.stderr).trim().slice(0, 160)})`);
+          return { body: rr.body, forwarded: false };
+        }
+        const headsAfter = await refNames(mirror, 'refs/heads/');
+        const tagsAfter = await refNames(mirror, 'refs/tags/');
+        const deletedRefs = [...headsBefore].filter((r) => !headsAfter.has(r))
+          .concat([...tagsBefore].filter((r) => !tagsAfter.has(r)));
+        try {
+          await forward(owner, repo, deletedRefs);
+        } catch (e) {
+          // The mirror accepted but upstream did not: the client must NOT be told it succeeded.
+          config.log(`✗ ${owner}/${repo}: ${redact(messageOf(e))}`);
+          return { body: rr.body, forwarded: false, error: messageOf(e) };
+        }
+        const note = deletedRefs.length ? ` (deleted ${deletedRefs.length} ref${deletedRefs.length > 1 ? 's' : ''})` : '';
+        config.log(`✓ ${owner}/${repo}: push accepted and forwarded${note}`);
+        return { body: rr.body, forwarded: true };
+      });
+
+      res.writeHead(200, { 'content-type': 'application/x-git-receive-pack-result', 'cache-control': 'no-cache' });
+      return res.end(result.body);
+    } catch (e) {
+      config.log(`proxy error: ${redact(messageOf(e))}`);
+      if (!res.headersSent) { res.writeHead(500, { 'content-type': 'text/plain' }); res.end(redact(messageOf(e)) + '\n'); }
+      else res.end();
+    }
+  });
+
+  return { server, config, mirrorFor, syncMirror, routeFor, policyFor };
+}
