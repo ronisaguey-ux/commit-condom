@@ -21,9 +21,9 @@ const { execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
-const { loadPolicy } = require('../src/config');
-const P = require('../src/policy');
-const L = require('../src/ledger');
+const { loadPolicy } = require('../dist/config');
+const P = require('../dist/policy');
+const L = require('../dist/ledger');
 const CC_BIN = path.join(__dirname, '..', 'bin', 'cc.js');
 
 function git(repo, args, { allowFail = false } = {}) {

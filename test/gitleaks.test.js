@@ -14,8 +14,8 @@ const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
 
-const G = require('../src/gitleaks');
-const P = require('../src/policy');
+const G = require('../dist/gitleaks');
+const P = require('../dist/policy');
 
 const CC = path.resolve(__dirname, '..', 'bin', 'cc.js');
 let pass = 0;
