@@ -11,7 +11,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 
 const M = require('../mcp/server');
-const L = require('../src/ledger');
+const L = require('../dist/ledger');
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-mcp-'));
 const repo = path.join(TMP, 'r');
