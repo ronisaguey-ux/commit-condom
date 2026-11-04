@@ -20,6 +20,31 @@ const t = (name, fn) => {
   catch (e) { console.log('FAIL ' + name + '\n     ' + String(e.message).split('\n')[0]); fail++; }
 };
 
+// Identity rule: only the owner's own name may appear in a published commit.
+t('a commit under an allowed identity passes', () => {
+  const r = P.evaluate([{ short: 'aaaaaaaa', subject: 'feat(x): y', files: [], added: 0, deleted: 0, lines: 0,
+    author: 'Roni Saguey', email: 'ronisaguey-ux@users.noreply.github.com',
+    committer: 'Roni Saguey', committer_email: 'ronisaguey-ux@users.noreply.github.com' }],
+    { allowed_authors: ['Roni Saguey <ronisaguey-ux@users.noreply.github.com>'] });
+  assert.strictEqual(r.violations.length, 0);
+});
+
+t('a commit under another name is refused', () => {
+  const r = P.evaluate([{ short: 'bbbbbbbb', subject: 'feat(x): y', files: [], added: 0, deleted: 0, lines: 0,
+    author: 'Tomer Saguey', email: 'buisness@rs-systems-web.com',
+    committer: 'Tomer Saguey', committer_email: 'buisness@rs-systems-web.com' }],
+    { allowed_authors: ['Roni Saguey <ronisaguey-ux@users.noreply.github.com>'] });
+  assert.ok(r.violations.some((v) => v.code === 'IDENTITY_NOT_ALLOWED'));
+});
+
+t('an allowed author with a foreign committer is refused', () => {
+  const r = P.evaluate([{ short: 'cccccccc', subject: 'feat(x): y', files: [], added: 0, deleted: 0, lines: 0,
+    author: 'Roni Saguey', email: 'ronisaguey-ux@users.noreply.github.com',
+    committer: 'Tomer Saguey', committer_email: 'buisness@rs-systems-web.com' }],
+    { allowed_authors: ['Roni Saguey <ronisaguey-ux@users.noreply.github.com>'] });
+  assert.ok(r.violations.some((v) => v.code === 'IDENTITY_NOT_ALLOWED'));
+});
+
 const POLICY = {
   max_diff_lines: 400,
   max_files_per_commit: 2,
