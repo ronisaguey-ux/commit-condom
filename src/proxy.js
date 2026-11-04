@@ -195,6 +195,22 @@ function createProxy(cfg) {  const dataDir = cfg.dataDir || path.join(require('o
         { env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
       if (r.code !== 0) throw new Error(`mirror fetch failed: ${redact(r.stderr).trim().slice(0, 200)}`);
     }
+    // ── owner-authorised history rewrite ────────────────────────────────────
+    // A rewritten branch has new SHAs, so the gate re-evaluates the entire
+    // history against today's policy and rejects commits that were legal when
+    // they were made. CC_ALLOW_REWRITE names the exact owner/repo pairs allowed
+    // to push ungated, for one maintenance window, and every bypass is logged
+    // loudly with the ref list. Unset the variable and the gate is back on the
+    // next request — this cannot be flipped from inside a repository.
+    const rewriteAllow = (process.env.CC_ALLOW_REWRITE || '')
+      .split(',').map((s) => s.trim()).filter(Boolean);
+    const rewriting = rewriteAllow.includes(`${owner}/${repo}`);
+    if (rewriting) {
+      config.log(`⚠ REWRITE BYPASS ENGAGED for ${owner}/${repo}: gates disabled by CC_ALLOW_REWRITE`);
+      for (const h of ['pre-receive', 'pre-receive.commit-condom']) {
+        try { fs.rmSync(path.join(dir, 'hooks', h), { force: true }); } catch { /* nothing to remove */ }
+      }
+    } else {
     // The gate lives on the mirror. Re-install it every sync so it cannot be removed and so
     // a policy change takes effect on the next push. The policy is copied from the proxy-owned
     // registry (or the machine policy), NOT from the incoming commit, so a push cannot carry
@@ -219,6 +235,7 @@ function createProxy(cfg) {  const dataDir = cfg.dataDir || path.join(require('o
     if (config.felicityGate) {
       const g = installServerGate(dir, { felicityGate: config.felicityGate });
       if (!g.ok) throw new Error(`felicity server gate not installed: ${g.why}`);
+    }
     }
     const pol = policyFor(owner, repo);
     const mirrorPolicy = path.join(dir, 'condom.json');
