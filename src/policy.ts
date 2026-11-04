@@ -116,14 +116,16 @@ export function inspectShas(repoDir: string, shas: string[], policy: Policy = {}
     const files = readNumstat(repoDir, sha);
     const added = files.reduce((n, f) => n + f.added, 0);
     const deleted = files.reduce((n, f) => n + f.deleted, 0);
-    const meta = git(repoDir, ['show', '-s', '--format=%an%x00%ae', sha]).split('\x00');
+    const meta = git(repoDir, ['show', '-s', '--format=%an%x00%ae%x00%cn%x00%ce', sha]).split('\x00');
     const commit: CommitInfo = {
       sha,
       short: sha.slice(0, 8),
       subject,
       body,
-      author: meta[0] || '',
-      email: meta[1] || '',
+      author: (meta[0] || '').trim(),
+      email: (meta[1] || '').trim(),
+      committer: (meta[2] || '').trim(),
+      committer_email: (meta[3] || '').trim(),
       files,
       added,
       deleted,
@@ -186,6 +188,33 @@ export function evaluate(commits: CommitInfo[], policy: Policy = {}): EvaluateRe
 
   for (const c of commits) {
     const who = `${c.short} "${c.subject || '(no message)'}"`;
+
+    // Identity rule: refuse any commit whose author or committer is not on the
+    // allowlist. This is what stops another household member's name (or an
+    // agent's placeholder identity) from being published from this machine.
+    const allowedAuthors = (policy.allowed_authors || []).map((a) => a.trim().toLowerCase());
+    // The pre-commit path evaluates the staged change before a commit object
+    // exists, so there is no identity to check yet; the pre-push path sees the
+    // real author and committer and is where this rule bites.
+    if (allowedAuthors.length && (c.author || c.email)) {
+      const seen = [
+        `${c.author} <${c.email}>`,
+        `${c.committer || c.author} <${c.committer_email || c.email}>`,
+      ];
+      for (const identity of seen) {
+        if (!allowedAuthors.includes(identity.trim().toLowerCase())) {
+          violations.push({
+            code: 'IDENTITY_NOT_ALLOWED',
+            sha: c.short,
+            detail: `${who} is authored or committed as "${identity}", which is not an allowed identity.`,
+            fix: `Rewrite the commit's identity, then push again:\n`
+              + `    git commit --amend --no-edit --author="${(policy.allowed_authors || [''])[0]}"\n`
+              + `  or for a range: git filter-branch --env-filter '<set GIT_AUTHOR_NAME/EMAIL>'`,
+          });
+          break;
+        }
+      }
+    }
 
     if (maxFiles > 0 && c.files.length > maxFiles) {
       const sample = c.files.slice(0, maxFiles).map((f) => f.path);

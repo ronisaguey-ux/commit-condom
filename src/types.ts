@@ -38,6 +38,11 @@ export interface Policy {
   max_subject_length?: number;
   chunking?: ChunkingPolicy;
   block_diff_patterns?: string[];
+  // Every author AND committer in the pushed range must match one of these,
+  // written as "Name <email>". Empty/absent disables the rule. A commit under a
+  // household member's name is a permanent identity leak on a public repo, so
+  // the gate refuses it before it leaves the machine.
+  allowed_authors?: string[];
   gitleaks?: GitleaksPolicy;
   [key: string]: unknown;
 }
@@ -58,6 +63,8 @@ export interface FileStat {
 
 /** Everything the rules read about one commit. */
 export interface CommitInfo {
+  committer?: string;
+  committer_email?: string;
   sha: string;
   short: string;
   subject: string;
