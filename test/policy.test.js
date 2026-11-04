@@ -12,7 +12,7 @@ const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
 
-const P = require('../src/policy');
+const P = require('../dist/policy');
 
 let pass = 0, fail = 0;
 const t = (name, fn) => {
@@ -95,7 +95,7 @@ t('a secret in the commit subject or body is rejected', () => {
 });
 
 t('default patterns reject fine-grained PAT and dashed API keys', () => {
-  const { DEFAULTS } = require('../src/config');
+  const { DEFAULTS } = require('../dist/config');
   const pat = P.evaluate([commit({ patch: '+token = "github_pat_' + 'A'.repeat(35) + '";' })], DEFAULTS);
   assert.ok(codes(pat).includes('BLOCKED_PATTERN'), 'blocks fine-grained github_pat');
   const ant = P.evaluate([commit({ patch: '+key = "sk-ant-api03-' + 'A'.repeat(30) + '";' })], DEFAULTS);
@@ -115,7 +115,7 @@ t('chunking: the same 3 files across 2 commits passes', () => {
 });
 
 t('there is no session budget: only the per-commit rules apply', () => {
-  const { DEFAULTS } = require('../src/config');
+  const { DEFAULTS } = require('../dist/config');
   assert.strictEqual(DEFAULTS.session_budget, undefined);
   const r = P.evaluate([commit()], { ...POLICY, session_budget: { max_commits: 1, max_total_lines: 1 } });
   assert.deepStrictEqual(codes(r), [], 'a legacy session_budget key is ignored');
