@@ -21,6 +21,7 @@ import { execFileSync } from 'child_process';
 
 import { loadPolicy } from './config';
 import * as P from './policy';
+import * as S from './scrub';
 import * as L from './ledger';
 import * as G from './gitleaks';
 import { CommitInfo, EvaluateResult, GitleaksScanResult, Policy, PrePushRef, RefUpdate } from './types';
@@ -182,8 +183,27 @@ function cmdPrePush(): number {
       continue;
     }
     const { policy: rawPolicy } = loadPolicy({ repoDir });
-    // No remote-tracking refs yet = the first push to a new remote = a new repo's bulk import.
     const policy = effectivePolicy(rawPolicy, noRefs(repoDir, 'refs/remotes/'));
+
+    // History that already carries attribution is rewritten before it is sent.
+    // A pre-push hook cannot change what git has already decided to send, so the
+    // rewrite moves the ref and this push is refused with one instruction: push
+    // again. The second attempt sends the cleaned history.
+    try {
+      const scrubbed = S.scrubRange(repoDir, base, localSha, policy);
+      if (scrubbed.changed) {
+        execFileSync('git', ['-C', repoDir, 'update-ref', update.localRef, scrubbed.head, localSha]);
+        for (const item of scrubbed.removed.slice(0, 5)) {
+          err(`commit-condom: scrubbed from ${item.sha.slice(0, 8)}: ${item.line}`);
+        }
+        err('commit-condom: history rewritten locally to remove attribution and foreign identity.');
+        err('commit-condom: run the same push again — the cleaned commits will go.');
+        rejected = true;
+        continue;
+      }
+    } catch (e) {
+      err(`commit-condom: could not scrub ${localSha.slice(0, 8)} (${errorLine(e)}); leaving it to the remote gate.`);
+    }
     const result = P.evaluate(commits, policy);
     const gl = G.scan(repoDir, { base: base || '', head: localSha, policy });
     if (!gl.ok) { result.violations.push(...gl.violations); result.ok = false; }
@@ -200,8 +220,17 @@ function cmdCommitMsg(): number {
   const repoDir = process.cwd();
   const { policy } = loadPolicy({ repoDir });
   const raw = fs.readFileSync(file, 'utf8');
-  const subject = raw.split('\n')[0].trim();
-  const body = raw.split('\n').slice(1).join('\n').trim();
+  // Attribution is removed here, at the cheapest possible moment, so it never
+  // enters history at all. The remote gate still refuses a trailer that a
+  // bypassed hook lets through.
+  const scrubbed = S.scrubMessage(raw, (policy.blocked_trailers as string[]) || []);
+  if (scrubbed.removed.length) {
+    fs.writeFileSync(file, scrubbed.message, 'utf8');
+    err(`commit-condom: removed ${scrubbed.removed.length} attribution line(s) from the message.`);
+  }
+  const clean = scrubbed.removed.length ? scrubbed.message : raw;
+  const subject = clean.split('\n')[0].trim();
+  const body = clean.split('\n').slice(1).join('\n').trim();
 
   if (policy.require_conventional) {
     if (!P.conventionalRegex(policy).test(subject)) {
