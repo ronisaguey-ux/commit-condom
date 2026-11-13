@@ -38,6 +38,10 @@ export interface Policy {
   max_subject_length?: number;
   chunking?: ChunkingPolicy;
   block_diff_patterns?: string[];
+  // Commit-body trailers that must never appear. A trailer is matched at the
+  // start of a line, case-insensitively, and the match is on the whole line, so
+  // "Co-Authored-By: Claude" blocks every agent attribution variant.
+  blocked_trailers?: string[];
   // Every author AND committer in the pushed range must match one of these,
   // written as "Name <email>". Empty/absent disables the rule. A commit under a
   // household member's name is a permanent identity leak on a public repo, so
