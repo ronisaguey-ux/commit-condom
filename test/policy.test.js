@@ -320,6 +320,19 @@ t('the DEFAULT ghp_ pattern actually blocks a leaked token end to end', () => {
   assert.ok(!r.ok && codes(r).includes('BLOCKED_PATTERN'), JSON.stringify(codes(r)));
 });
 
+t('an agent attribution trailer is rejected, and plain prose is not', () => {
+  const p = { ...POLICY, blocked_trailers: ['Co-Authored-By: Claude'] };
+  const withTrailer = [commit({ body: 'Refactored the gate.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>' })];
+  const r = P.evaluate(withTrailer, p);
+  assert.ok(!r.ok && codes(r).includes('FORBIDDEN_TRAILER'), JSON.stringify(codes(r)));
+
+  const disguised = [commit({ body: '  co-authored-by: claude opus <x@y>' })];
+  assert.ok(codes(P.evaluate(disguised, p)).includes('FORBIDDEN_TRAILER'), 'case and indent must not hide it');
+
+  const prose = [commit({ body: 'This replaces the co-authored-by handling in the parser.' })];
+  assert.ok(!codes(P.evaluate(prose, p)).includes('FORBIDDEN_TRAILER'), 'prose mentioning the phrase is fine');
+});
+
 console.log('\n' + (pass + fail) + ' checks, ' + pass + ' passed, ' + fail + ' failed');
 fs.rmSync(TMP, { recursive: true, force: true });
 process.exit(fail ? 1 : 0);

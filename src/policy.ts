@@ -264,6 +264,29 @@ export function evaluate(commits: CommitInfo[], policy: Policy = {}): EvaluateRe
       });
     }
 
+    // Attribution trailers: the owner's name goes on the commit, nobody else's.
+    // Checked against the body line by line so a trailer hidden in a paragraph
+    // or in different capitalisation is still caught.
+    for (const trailer of policy.blocked_trailers || []) {
+      const needle = String(trailer).trim().toLowerCase();
+      if (!needle) continue;
+      const offending = (c.body || '')
+        .split('\n')
+        .map((line) => line.trim())
+        .find((line) => line.toLowerCase().startsWith(needle));
+      if (offending) {
+        const shown = offending.length > 60 ? offending.slice(0, 60) + '…' : offending;
+        violations.push({
+          code: 'FORBIDDEN_TRAILER',
+          sha: c.short,
+          detail: `${who} carries an attribution trailer the policy forbids: ${shown}`,
+          fix: `Drop the trailer and keep the message to the change itself: `
+            + `\`git commit --amend -m "<type>(<scope>): <what> (<why>)"\`. `
+            + `The commit is authored by its author; no Co-Authored-By line belongs here.`,
+        });
+      }
+    }
+
     for (const pat of policy.block_diff_patterns || []) {
       let rx: RegExp;
       try { rx = compilePattern(pat); } catch { continue; }
