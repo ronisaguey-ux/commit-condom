@@ -31,8 +31,8 @@ t('a commit under an allowed identity passes', () => {
 
 t('a commit under another name is refused', () => {
   const r = P.evaluate([{ short: 'bbbbbbbb', subject: 'feat(x): y', files: [], added: 0, deleted: 0, lines: 0,
-    author: 'Tomer Saguey', email: 'buisness@rs-systems-web.com',
-    committer: 'Tomer Saguey', committer_email: 'buisness@rs-systems-web.com' }],
+    author: 'Tomer Saguey', email: 'business@rs-systems-web.com',
+    committer: 'Tomer Saguey', committer_email: 'business@rs-systems-web.com' }],
     { allowed_authors: ['Roni Saguey <ronisaguey-ux@users.noreply.github.com>'] });
   assert.ok(r.violations.some((v) => v.code === 'IDENTITY_NOT_ALLOWED'));
 });
@@ -40,7 +40,7 @@ t('a commit under another name is refused', () => {
 t('an allowed author with a foreign committer is refused', () => {
   const r = P.evaluate([{ short: 'cccccccc', subject: 'feat(x): y', files: [], added: 0, deleted: 0, lines: 0,
     author: 'Roni Saguey', email: 'ronisaguey-ux@users.noreply.github.com',
-    committer: 'Tomer Saguey', committer_email: 'buisness@rs-systems-web.com' }],
+    committer: 'Tomer Saguey', committer_email: 'business@rs-systems-web.com' }],
     { allowed_authors: ['Roni Saguey <ronisaguey-ux@users.noreply.github.com>'] });
   assert.ok(r.violations.some((v) => v.code === 'IDENTITY_NOT_ALLOWED'));
 });
