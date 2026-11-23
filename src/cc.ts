@@ -223,7 +223,7 @@ function cmdCommitMsg(): number {
   // Attribution is removed here, at the cheapest possible moment, so it never
   // enters history at all. The remote gate still refuses a trailer that a
   // bypassed hook lets through.
-  const scrubbed = S.scrubMessage(raw, (policy.blocked_trailers as string[]) || []);
+  const scrubbed = S.scrubMessage(raw, (policy.blocked_trailers as string[]) || [], (policy.allowed_trailers as string[]) || []);
   if (scrubbed.removed.length) {
     fs.writeFileSync(file, scrubbed.message, 'utf8');
     err(`commit-condom: removed ${scrubbed.removed.length} attribution line(s) from the message.`);

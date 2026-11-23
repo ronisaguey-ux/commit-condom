@@ -267,13 +267,32 @@ export function evaluate(commits: CommitInfo[], policy: Policy = {}): EvaluateRe
     // Attribution trailers: the owner's name goes on the commit, nobody else's.
     // Checked against the body line by line so a trailer hidden in a paragraph
     // or in different capitalisation is still caught.
+    // Addresses and spellings the owner has ruled out. Checked anywhere in the
+    // message, not just as a trailer, because a typo can also sit in a body line.
+    for (const mention of policy.banned_mentions || []) {
+      const needle = String(mention).trim().toLowerCase();
+      if (!needle) continue;
+      if ((c.body || '').toLowerCase().includes(needle)) {
+        violations.push({
+          code: 'BANNED_MENTION',
+          sha: c.short,
+          detail: `${who} mentions ${mention}, which the policy bans.`,
+          fix: `Remove the banned address. The canonical business address is `
+            + `business@rs-systems-web.com.`,
+        });
+        break;
+      }
+    }
+
+    const allowedTrailers = (policy.allowed_trailers || []).map((t) => String(t).trim().toLowerCase()).filter(Boolean);
     for (const trailer of policy.blocked_trailers || []) {
       const needle = String(trailer).trim().toLowerCase();
       if (!needle) continue;
       const offending = (c.body || '')
         .split('\n')
         .map((line) => line.trim())
-        .find((line) => line.toLowerCase().startsWith(needle));
+        .find((line) => line.toLowerCase().startsWith(needle)
+          && !allowedTrailers.some((allow) => line.toLowerCase().startsWith(allow)));
       if (offending) {
         const shown = offending.length > 60 ? offending.slice(0, 60) + '…' : offending;
         violations.push({
