@@ -25,12 +25,19 @@ export interface ScrubResult {
 }
 
 /** Remove attribution trailers and their noise from a message, keeping everything else. */
-export function scrubMessage(message: string, extra: string[] = []): ScrubResult {
+export function scrubMessage(message: string, extra: string[] = [], allow: string[] = []): ScrubResult {
   const extraNeedles = extra.map((s) => s.trim().toLowerCase()).filter(Boolean);
+  const allowedNeedles = allow.map((s) => s.trim().toLowerCase()).filter(Boolean);
   const kept: string[] = [];
   const removed: string[] = [];
   for (const line of message.split('\n')) {
     const lower = line.trim().toLowerCase();
+    // A trailer the policy names explicitly is the one attribution that is wanted
+    // (the owner's own business address); everything else still goes.
+    if (allowedNeedles.some((needle) => lower.startsWith(needle))) {
+      kept.push(line);
+      continue;
+    }
     const hit = TRAILER.test(line)
       || NOISE.test(line)
       || extraNeedles.some((needle) => lower.startsWith(needle));
@@ -119,7 +126,7 @@ export function scrubRange(
 
   for (const sha of shas) {
     const commit = readCommit(repo, sha);
-    const scrub = scrubMessage(commit.message, extra);
+    const scrub = scrubMessage(commit.message, extra, allow);
     const authorForeign = identity && (commit.authorEmail !== identity.email || commit.authorName !== identity.name);
     const committerForeign = identity && (commit.committerEmail !== identity.email || commit.committerName !== identity.name);
     if (!scrub.removed.length && !authorForeign && !committerForeign) continue;
@@ -158,7 +165,7 @@ export function scrubRange(
       const commit = readCommit(repo, sha);
       const mapped = commit.parents.map((p) => rewrites.get(p));
       if (!mapped.some(Boolean)) continue;
-      const scrub = scrubMessage(commit.message, extra);
+      const scrub = scrubMessage(commit.message, extra, allow);
       const args = ['commit-tree', commit.tree, '-F', '-'];
       for (const parent of commit.parents) args.push('-p', rewrites.get(parent) || parent);
       const env: NodeJS.ProcessEnv = {
