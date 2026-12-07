@@ -42,6 +42,8 @@ export interface Policy {
   // start of a line, case-insensitively, and the match is on the whole line, so
   // "Co-Authored-By: Claude" blocks every agent attribution variant.
   blocked_trailers?: string[];
+  allowed_trailers?: string[];
+  banned_mentions?: string[];
   // Every author AND committer in the pushed range must match one of these,
   // written as "Name <email>". Empty/absent disables the rule. A commit under a
   // household member's name is a permanent identity leak on a public repo, so
