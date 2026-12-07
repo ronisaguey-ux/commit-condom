@@ -30,7 +30,7 @@ import { loadPolicy } from './config';
 import { installServerGate } from './server_gate';
 import { ProxyConfig, ProxyConfigInput, ProxyHandle, ProxyRoute } from './types';
 
-const CC_BIN = path.join(__dirname, '..', 'bin', 'cc.js');
+const CC_BIN = path.join(__dirname, '..', 'dist', 'cc.js');
 
 interface RunResult {
   code: number | null;

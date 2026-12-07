@@ -325,7 +325,7 @@ function cmdInstallHooks(): number {
   // The hooks must keep calling the stable shim at bin/cc.js, exactly as they did when this
   // logic lived there. __dirname is dist/ in the compiled build, so this resolves to the same
   // absolute path the original __filename did.
-  const self = path.resolve(__dirname, '..', 'bin', 'cc.js');
+  const self = path.resolve(__dirname, '..', 'dist', 'cc.js');
   const node = process.execPath;
   const hooksDir = path.join(repoDir, bare ? 'hooks' : '.git/hooks');
   if (!fs.existsSync(repoDir)) { err(`cc install-hooks: no such repo ${repoDir}`); return 2; }
