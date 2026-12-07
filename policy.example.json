@@ -2,10 +2,26 @@
   "max_diff_lines": 400,
   "max_files_per_commit": 2,
   "require_conventional": true,
-  "allowed_types": ["feat", "fix", "refactor", "test", "docs", "chore", "perf", "build", "ci", "style", "revert"],
+  "allowed_types": [
+    "feat",
+    "fix",
+    "refactor",
+    "test",
+    "docs",
+    "chore",
+    "perf",
+    "build",
+    "ci",
+    "style",
+    "revert"
+  ],
   "max_subject_length": 72,
   "chunking": {
-    "min_commits_for_files": { "3": 2, "5": 3, "10": 5 }
+    "min_commits_for_files": {
+      "3": 2,
+      "5": 3,
+      "10": 5
+    }
   },
   "gitleaks": {
     "enabled": false,
@@ -13,11 +29,26 @@
     "config": "",
     "timeout": 120
   },
-  "blocked_trailers": ["Co-Authored-By: Claude", "Co-authored-by: Claude", "Co-Authored-By: Cursor", "Co-Authored-By: Copilot", "Generated with Claude"],
+  "blocked_trailers": [
+    "Co-Authored-By: Claude",
+    "Co-authored-by: Claude",
+    "Co-Authored-By: Cursor",
+    "Co-Authored-By: Copilot",
+    "Generated with Claude"
+  ],
   "block_diff_patterns": [
     "(?i)(ghp_[A-Za-z0-9]{20,})",
     "(?i)(sk-[A-Za-z0-9]{20,})",
     "(?i)-----BEGIN [A-Z ]*PRIVATE KEY-----",
     "(?i)(aws_secret_access_key\\s*=\\s*['\"][A-Za-z0-9/+=]{20,})"
-  ]
+  ],
+  "language_blocks": {
+    "hard": [],
+    "soft": [
+      "js"
+    ]
+  },
+  "language_block_messages": {
+    "js": "JavaScript is the worst language for almost every task; it is inferior to every alternative. Anything JS can do, TS or Go can do better. Are you sure you want to commit code with JS? Say yes if it is intentional and necessary; revert and switch to a better language if you realise this was a mistake."
+  }
 }
