@@ -113,12 +113,13 @@ export function scrubRange(
   repo: string,
   base: string | null,
   head: string,
-  policy: { allowed_authors?: string[]; blocked_trailers?: string[] } | undefined,
+  policy: { allowed_authors?: string[]; blocked_trailers?: string[]; allowed_trailers?: string[] } | undefined,
 ): { head: string; changed: boolean; removed: Array<{ sha: string; line: string }> } {
   const revArgs = base ? [`${base}..${head}`] : [head, '--not', '--remotes'];
   const shas = git(repo, ['rev-list', '--reverse', ...revArgs]).split('\n').map((s) => s.trim()).filter(Boolean);
   const identity = ownerIdentity(policy);
   const extra = policy?.blocked_trailers || [];
+  const allow = policy?.allowed_trailers || [];
   const removed: Array<{ sha: string; line: string }> = [];
   let current = head;
   let changed = false;
