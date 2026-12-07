@@ -396,6 +396,40 @@ function cmdPolicy(): number {
   return 2;
 }
 
+/**
+ * `cc override` — the deliberate, recorded escape from a SOFT language block.
+ *
+ * The agent must have seen the refusal first; there is no flag that predates it. This writes
+ * <repo>/.commit-condom/rational_<epoch>_<shortsha>_<repo>.json with a 5-30 word reason, which
+ * is what the next check reads to allow exactly that commit and language. Hard blocks ignore
+ * these files entirely.
+ */
+function cmdOverride(): number {
+  const repoDir = path.resolve(flag('--repo', process.cwd()));
+  const sha = String(flag('--sha', '') || '').trim();
+  const lang = String(flag('--lang', 'js') || '').trim().toLowerCase();
+  const reason = String(flag('--reason', '') || '').trim();
+  if (!sha) { err('cc override --sha <commit> --lang <lang> --reason "<5-30 words>" [--repo DIR]'); return 2; }
+  const words = reason.split(/\s+/).filter(Boolean).length;
+  if (words < 5 || words > 30) {
+    err(`cc override: the rationale must be 5-30 words (got ${words}). Say WHY this commit needs ${lang}.`);
+    return 2;
+  }
+  let full = sha;
+  try { full = execFileSync('git', ['-C', repoDir, 'rev-parse', sha], { encoding: 'utf8' }).trim(); } catch { /* keep as given */ }
+  const short = full.slice(0, 8);
+  const repoName = path.basename(repoDir);
+  const dir = path.join(repoDir, '.commit-condom');
+  fs.mkdirSync(dir, { recursive: true });
+  const stamp = Math.floor(Date.now() / 1000);
+  const file = path.join(dir, `rational_${stamp}_${short}_${repoName}.json`);
+  const record = { lang, sha: full, short, repo: repoName, repo_path: repoDir, reason, words, at: new Date().toISOString() };
+  fs.writeFileSync(file, JSON.stringify(record, null, 2) + '\n');
+  out(JSON.stringify({ ok: true, file, sha: full, lang, words }, null, 2));
+  out('This override applies to THAT commit and language only. Re-run the push.');
+  return 0;
+}
+
 function cmdHelp(): number {
   out(`cc — commit-condom
 
@@ -404,6 +438,7 @@ function cmdHelp(): number {
   plan [--repo DIR]                        propose atomic commits for the working tree
   install-hooks --repo DIR [--bare]        install the hooks
   policy ls|set|rm [--data DIR]            the proxy's per-repo policy registry (unescapable)
+  override --sha X --lang js --reason "..."  record a 5-30 word rationale for a SOFT language block
   audit [--json]                           show and verify the ledger chain
 `);
   return 0;
@@ -412,6 +447,7 @@ function cmdHelp(): number {
 const table: Record<string, () => number> = {
   'pre-receive': cmdPreReceive, 'pre-push': cmdPrePush, 'commit-msg': cmdCommitMsg,
   check: cmdCheck, plan: cmdPlan, 'install-hooks': cmdInstallHooks, policy: cmdPolicy,
+  override: cmdOverride,
   audit: cmdAudit, help: cmdHelp,
 };
 const fn = table[cmd];

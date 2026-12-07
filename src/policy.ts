@@ -198,6 +198,16 @@ export function languageOf(path: string): string {
   return EXTENSION_LANGUAGE[path.slice(dot).toLowerCase()] || '';
 }
 
+/**
+ * A soft block lifts for ONE commit when a rationale file names that commit and language.
+ * It does not lift for the repo: the next commit with JS asks again.
+ */
+export function overriddenForCommit(policy: Policy, shaShort: string, shaFull: string, lang: string): boolean {
+  const list = policy.language_overrides || [];
+  return list.some((o) => String(o.lang).toLowerCase() === lang
+    && (String(o.sha) === shaFull || String(o.sha).startsWith(shaShort) || shaShort.startsWith(String(o.sha).slice(0, 7))));
+}
+
 export function evaluate(commits: CommitInfo[], policy: Policy = {}): EvaluateResult {
   const violations: Violation[] = [];
   const maxFiles = Number(policy.max_files_per_commit ?? 0);
@@ -334,6 +344,7 @@ export function evaluate(commits: CommitInfo[], policy: Policy = {}): EvaluateRe
       const overrides = new Set((policy.language_soft_overrides || []).map((x) => String(x).toLowerCase()));
       const badHard = new Map<string, string[]>();
       const badSoft = new Map<string, string[]>();
+      const shaFull = String(c.sha || "");
       for (const f of c.files) {
         const lang = languageOf(f.path);
         if (!lang) continue;
@@ -341,7 +352,7 @@ export function evaluate(commits: CommitInfo[], policy: Policy = {}): EvaluateRe
           const list = badHard.get(lang) || [];
           list.push(f.path);
           badHard.set(lang, list);
-        } else if (soft.includes(lang) && !overrides.has(lang)) {
+        } else if (soft.includes(lang) && !overrides.has(lang) && !overriddenForCommit(policy, c.short, shaFull, lang)) {
           const list = badSoft.get(lang) || [];
           list.push(f.path);
           badSoft.set(lang, list);
@@ -364,10 +375,10 @@ export function evaluate(commits: CommitInfo[], policy: Policy = {}): EvaluateRe
           code: 'LANGUAGE_SOFT_BLOCKED',
           sha: c.short,
           detail: `${who} adds ${files.length} ${lang} file(s): ${files.slice(0, 3).join(', ')}${files.length > 3 ? '…' : ''}. ${message}`,
-          fix: `If this is intentional and necessary, re-run with the override for this language:\n`
-            + `    CC_SOFT_BLOCK_OVERRIDE=${lang} <the same command>\n`
-            + `  or put "${lang}" on its own line in ~/.config/commit-condom/soft-block-override. `
-            + `Otherwise revert and write it in TypeScript or Go.`,
+          fix: `Read the message above, then acknowledge it deliberately - there is no flag that skips it:\n`
+            + `    cc override --repo <this repo> --sha ${shaFull || c.short} --lang ${lang} --reason "<5-30 words why this ${lang} is necessary>"\n`
+            + `  That writes rational_<timestamp>_<sha>_<repo>.json under .commit-condom/ and unblocks THIS commit only.\n`
+            + `  Otherwise revert and write it in TypeScript or Go.`,
         });
       }
     }
