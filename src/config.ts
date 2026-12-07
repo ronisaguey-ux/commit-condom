@@ -33,6 +33,15 @@ export const DEFAULTS: Policy = {
   // Files in the whole push -> the minimum number of commits. Read as "if the push touches
   // at least N files, it must be split into at least M commits".
   chunking: { min_commits_for_files: { 3: 2, 5: 3, 10: 5 } },
+  // Owner rule (2026-12-07): JavaScript is soft-blocked — every commit is refused with the
+  // reason and an explicit override prompt. TypeScript and Go are the recommended targets.
+  language_blocks: { hard: [], soft: ['js'] },
+  language_block_messages: {
+    js: 'JavaScript is the worst language for almost every task; it is inferior to every alternative. '
+      + 'Anything JS can do, TS or Go can do better. Are you sure you want to commit code with JS? '
+      + 'Say yes if it is intentional and necessary; revert and switch to a better language if you '
+      + 'realise this was a mistake.',
+  },
   block_diff_patterns: [
     '(?i)(ghp_[A-Za-z0-9]{20,})',
     '(?i)(github_pat_[A-Za-z0-9_]{30,})',
@@ -76,6 +85,24 @@ function candidatePaths(repoDir?: string, explicit?: string): string[] {
   return out;
 }
 
+/** Soft-block overrides: CC_SOFT_BLOCK_OVERRIDE=js,py and/or a file listing languages. */
+export function resolveSoftOverrides(policy: Policy): string[] {
+  const out = new Set<string>();
+  for (const item of String(process.env.CC_SOFT_BLOCK_OVERRIDE || '').split(',')) {
+    const k = item.trim().toLowerCase();
+    if (k) out.add(k);
+  }
+  const file = String((policy as Record<string, unknown>).language_soft_override_file || '');
+  const overrideFile = file || path.join(os.homedir(), '.config', 'commit-condom', 'soft-block-override');
+  try {
+    for (const line of fs.readFileSync(overrideFile, 'utf8').split('\n')) {
+      const k = line.trim().toLowerCase();
+      if (k && !k.startsWith('#')) out.add(k);
+    }
+  } catch { /* no override file */ }
+  return [...out];
+}
+
 export function loadPolicy({ repoDir, policyPath }: { repoDir?: string; policyPath?: string } = {}): PolicyLoadResult {
   for (const p of candidatePaths(repoDir, policyPath)) {
     try {
@@ -85,7 +112,9 @@ export function loadPolicy({ repoDir, policyPath }: { repoDir?: string; policyPa
       // falls back to the default. A non-object JSON body contributes no keys, which is what
       // spreading it over DEFAULTS did for every key a rule reads.
       const overrides: Record<string, unknown> = isRecord(parsed) ? parsed : {};
-      return { policy: { ...DEFAULTS, ...overrides } as Policy, source: p };
+      const merged = { ...DEFAULTS, ...overrides } as Policy;
+      merged.language_soft_overrides = resolveSoftOverrides(merged);
+      return { policy: merged, source: p };
     } catch (e: unknown) {
       const code = (e as NodeJS.ErrnoException).code;
       if (code === 'ENOENT' || code === 'ENOTDIR') continue;      // not present — try the next candidate
@@ -93,5 +122,7 @@ export function loadPolicy({ repoDir, policyPath }: { repoDir?: string; policyPa
       throw e;
     }
   }
-  return { policy: { ...DEFAULTS }, source: '(built-in defaults)' };
+  const merged = { ...DEFAULTS } as Policy;
+  merged.language_soft_overrides = resolveSoftOverrides(merged);
+  return { policy: merged, source: '(built-in defaults)' };
 }

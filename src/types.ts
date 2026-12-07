@@ -48,7 +48,20 @@ export interface Policy {
   // the gate refuses it before it leaves the machine.
   allowed_authors?: string[];
   gitleaks?: GitleaksPolicy;
+  // Language gates (owner, 2026-12-07): a language listed in `hard` refuses the commit
+  // outright; one in `soft` refuses it with an override prompt. Matched by file extension.
+  language_blocks?: LanguageBlocks;
+  // Per-language refusal text, keyed by canonical language name (js, py, go, ...).
+  language_block_messages?: Record<string, string>;
+  // Resolved soft-block overrides (env + file), filled by the loader so the rules stay pure.
+  language_soft_overrides?: string[];
   [key: string]: unknown;
+}
+
+/** Hard/soft language gates, matched by file extension. */
+export interface LanguageBlocks {
+  hard?: string[];
+  soft?: string[];
 }
 
 /** A loaded policy plus where it came from, for the `policy:` line. */
