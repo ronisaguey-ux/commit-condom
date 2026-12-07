@@ -180,6 +180,24 @@ export function compilePattern(pat: string): RegExp {
  * Evaluate a set of commits against the policy.
  * Returns { ok, violations, stats }.
  */
+/**
+ * Canonical language for a path, by extension. Only the extensions the policy names are
+ * mapped; an unknown extension is never language-gated.
+ */
+export const EXTENSION_LANGUAGE: Record<string, string> = {
+  '.js': 'js', '.jsx': 'js', '.mjs': 'js', '.cjs': 'js',
+  '.ts': 'ts', '.tsx': 'ts',
+  '.py': 'py', '.go': 'go', '.rs': 'rs', '.java': 'java', '.rb': 'rb', '.php': 'php',
+  '.c': 'c', '.h': 'c', '.cc': 'cpp', '.cpp': 'cpp', '.hpp': 'cpp', '.cs': 'cs',
+  '.swift': 'swift', '.kt': 'kotlin', '.scala': 'scala', '.sh': 'sh',
+};
+
+export function languageOf(path: string): string {
+  const dot = path.lastIndexOf('.');
+  if (dot < 0) return '';
+  return EXTENSION_LANGUAGE[path.slice(dot).toLowerCase()] || '';
+}
+
 export function evaluate(commits: CommitInfo[], policy: Policy = {}): EvaluateResult {
   const violations: Violation[] = [];
   const maxFiles = Number(policy.max_files_per_commit ?? 0);
@@ -302,6 +320,54 @@ export function evaluate(commits: CommitInfo[], policy: Policy = {}): EvaluateRe
           fix: `Drop the trailer and keep the message to the change itself: `
             + `\`git commit --amend -m "<type>(<scope>): <what> (<why>)"\`. `
             + `The commit is authored by its author; no Co-Authored-By line belongs here.`,
+        });
+      }
+    }
+
+    // Language gates (owner, 2026-12-07). A hard block refuses the commit outright; a
+    // soft block refuses it and asks for an explicit override, because the point is to make
+    // the author think once, not to make the gate impossible to pass.
+    const blocks = policy.language_blocks || {};
+    const hard = (blocks.hard || []).map((x) => String(x).toLowerCase());
+    const soft = (blocks.soft || []).map((x) => String(x).toLowerCase());
+    if (hard.length || soft.length) {
+      const overrides = new Set((policy.language_soft_overrides || []).map((x) => String(x).toLowerCase()));
+      const badHard = new Map<string, string[]>();
+      const badSoft = new Map<string, string[]>();
+      for (const f of c.files) {
+        const lang = languageOf(f.path);
+        if (!lang) continue;
+        if (hard.includes(lang)) {
+          const list = badHard.get(lang) || [];
+          list.push(f.path);
+          badHard.set(lang, list);
+        } else if (soft.includes(lang) && !overrides.has(lang)) {
+          const list = badSoft.get(lang) || [];
+          list.push(f.path);
+          badSoft.set(lang, list);
+        }
+      }
+      for (const [lang, files] of badHard) {
+        violations.push({
+          code: 'LANGUAGE_HARD_BLOCKED',
+          sha: c.short,
+          detail: `${who} adds ${files.length} ${lang} file(s): ${files.slice(0, 3).join(', ')}${files.length > 3 ? '…' : ''}. `
+            + `The policy hard-blocks ${lang} and there is no override.`,
+          fix: `Do not commit ${lang} from this machine. Port the change to a supported language `
+            + `(TypeScript or Go), or drop the file from the commit.`,
+        });
+      }
+      for (const [lang, files] of badSoft) {
+        const message = (policy.language_block_messages || {})[lang]
+          || `${lang} is soft-blocked by policy. Confirm this is intentional before committing.`;
+        violations.push({
+          code: 'LANGUAGE_SOFT_BLOCKED',
+          sha: c.short,
+          detail: `${who} adds ${files.length} ${lang} file(s): ${files.slice(0, 3).join(', ')}${files.length > 3 ? '…' : ''}. ${message}`,
+          fix: `If this is intentional and necessary, re-run with the override for this language:\n`
+            + `    CC_SOFT_BLOCK_OVERRIDE=${lang} <the same command>\n`
+            + `  or put "${lang}" on its own line in ~/.config/commit-condom/soft-block-override. `
+            + `Otherwise revert and write it in TypeScript or Go.`,
         });
       }
     }
