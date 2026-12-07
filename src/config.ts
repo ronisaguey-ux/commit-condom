@@ -103,6 +103,24 @@ export function resolveSoftOverrides(policy: Policy): string[] {
   return [...out];
 }
 
+/** Override records: <repo>/.commit-condom/rational_*.json (written by `cc override`). */
+export function resolveLanguageOverrides(repoDir?: string): Array<{ sha: string; lang: string; reason: string; repo?: string; at?: string }> {
+  const out: Array<{ sha: string; lang: string; reason: string; repo?: string; at?: string }> = [];
+  if (!repoDir) return out;
+  const dir = path.join(repoDir, ".commit-condom");
+  let names: string[] = [];
+  try { names = fs.readdirSync(dir).filter((f) => f.startsWith("rational_") && f.endsWith(".json")); } catch { return out; }
+  for (const name of names) {
+    try {
+      const row = JSON.parse(fs.readFileSync(path.join(dir, name), "utf8")) as Record<string, unknown>;
+      const sha = String(row.sha || "").trim();
+      const lang = String(row.lang || "").trim().toLowerCase();
+      if (sha && lang) out.push({ sha, lang, reason: String(row.reason || ""), repo: row.repo as string | undefined, at: row.at as string | undefined });
+    } catch { /* a corrupt rationale never opens a gate */ }
+  }
+  return out;
+}
+
 export function loadPolicy({ repoDir, policyPath }: { repoDir?: string; policyPath?: string } = {}): PolicyLoadResult {
   for (const p of candidatePaths(repoDir, policyPath)) {
     try {
@@ -114,6 +132,7 @@ export function loadPolicy({ repoDir, policyPath }: { repoDir?: string; policyPa
       const overrides: Record<string, unknown> = isRecord(parsed) ? parsed : {};
       const merged = { ...DEFAULTS, ...overrides } as Policy;
       merged.language_soft_overrides = resolveSoftOverrides(merged);
+      merged.language_overrides = resolveLanguageOverrides(repoDir);
       return { policy: merged, source: p };
     } catch (e: unknown) {
       const code = (e as NodeJS.ErrnoException).code;
@@ -124,5 +143,6 @@ export function loadPolicy({ repoDir, policyPath }: { repoDir?: string; policyPa
   }
   const merged = { ...DEFAULTS } as Policy;
   merged.language_soft_overrides = resolveSoftOverrides(merged);
+  merged.language_overrides = resolveLanguageOverrides(repoDir);
   return { policy: merged, source: '(built-in defaults)' };
 }

@@ -55,7 +55,19 @@ export interface Policy {
   language_block_messages?: Record<string, string>;
   // Resolved soft-block overrides (env + file), filled by the loader so the rules stay pure.
   language_soft_overrides?: string[];
+  // Per-commit overrides read from <repo>/.commit-condom/rational_*.json — the file an agent
+  // must write, with a 5-30 word reason, AFTER a soft block told it to.
+  language_overrides?: LanguageOverride[];
   [key: string]: unknown;
+}
+
+/** One recorded soft-block override. */
+export interface LanguageOverride {
+  sha: string;
+  lang: string;
+  reason: string;
+  repo?: string;
+  at?: string;
 }
 
 /** Hard/soft language gates, matched by file extension. */
