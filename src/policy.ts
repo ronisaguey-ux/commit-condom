@@ -348,6 +348,10 @@ export function evaluate(commits: CommitInfo[], policy: Policy = {}): EvaluateRe
       for (const f of c.files) {
         const lang = languageOf(f.path);
         if (!lang) continue;
+        // A language gate is about code being WRITTEN, not removed. A pure deletion
+        // (`git rm old.js`) or a change that only drops lines adds nothing to review,
+        // and refusing it made removing bad JS impossible without an override.
+        if (!(Number(f.added) > 0)) continue;
         if (hard.includes(lang)) {
           const list = badHard.get(lang) || [];
           list.push(f.path);
