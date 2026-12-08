@@ -103,20 +103,41 @@ export function resolveSoftOverrides(policy: Policy): string[] {
   return [...out];
 }
 
-/** Override records: <repo>/.commit-condom/rational_*.json (written by `cc override`). */
-export function resolveLanguageOverrides(repoDir?: string): Array<{ sha: string; lang: string; reason: string; repo?: string; at?: string }> {
-  const out: Array<{ sha: string; lang: string; reason: string; repo?: string; at?: string }> = [];
-  if (!repoDir) return out;
-  const dir = path.join(repoDir, ".commit-condom");
+/**
+ * Where a rationale lives when the gate reading it is not the repository the author typed in.
+ *
+ * The authoritative check runs in the bare MIRROR, whose working directory has no
+ * `.commit-condom`, so a rationale written only into the author's working tree was invisible
+ * to it: the soft block could be acknowledged and the push still refused. `cc override`
+ * therefore mirrors every record into this machine-wide ledger, keyed by repo name, and the
+ * loader reads both. Hard blocks never consult either.
+ */
+export function overrideLedgerDir(repoName: string): string {
+  const home = process.env.CC_HOME || path.join(os.homedir(), ".commit-condom");
+  return path.join(home, "overrides", repoName.replace(/\.git$/, ""));
+}
+
+function readOverrideDir(dir: string): Array<{ sha: string; lang: string; reason: string; repo?: string; at?: string }> {
+  const rows: Array<{ sha: string; lang: string; reason: string; repo?: string; at?: string }> = [];
   let names: string[] = [];
-  try { names = fs.readdirSync(dir).filter((f) => f.startsWith("rational_") && f.endsWith(".json")); } catch { return out; }
+  try { names = fs.readdirSync(dir).filter((f) => f.startsWith("rational_") && f.endsWith(".json")); } catch { return rows; }
   for (const name of names) {
     try {
       const row = JSON.parse(fs.readFileSync(path.join(dir, name), "utf8")) as Record<string, unknown>;
       const sha = String(row.sha || "").trim();
       const lang = String(row.lang || "").trim().toLowerCase();
-      if (sha && lang) out.push({ sha, lang, reason: String(row.reason || ""), repo: row.repo as string | undefined, at: row.at as string | undefined });
+      if (sha && lang) rows.push({ sha, lang, reason: String(row.reason || ""), repo: row.repo as string | undefined, at: row.at as string | undefined });
     } catch { /* a corrupt rationale never opens a gate */ }
+  }
+  return rows;
+}
+
+/** Override records: <repo>/.commit-condom/rational_*.json plus the machine-wide ledger. */
+export function resolveLanguageOverrides(repoDir?: string): Array<{ sha: string; lang: string; reason: string; repo?: string; at?: string }> {
+  if (!repoDir) return [];
+  const out = readOverrideDir(path.join(repoDir, ".commit-condom"));
+  for (const row of readOverrideDir(overrideLedgerDir(path.basename(repoDir)))) {
+    if (!out.some((o) => o.sha === row.sha && o.lang === row.lang)) out.push(row);
   }
   return out;
 }
