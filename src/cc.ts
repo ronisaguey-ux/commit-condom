@@ -19,7 +19,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { execFileSync } from 'child_process';
 
-import { loadPolicy } from './config';
+import { loadPolicy, overrideLedgerDir } from './config';
 import * as P from './policy';
 import * as S from './scrub';
 import * as L from './ledger';
@@ -425,6 +425,16 @@ function cmdOverride(): number {
   const file = path.join(dir, `rational_${stamp}_${short}_${repoName}.json`);
   const record = { lang, sha: full, short, repo: repoName, repo_path: repoDir, reason, words, at: new Date().toISOString() };
   fs.writeFileSync(file, JSON.stringify(record, null, 2) + '\n');
+  // The gate that actually decides a push runs in the bare mirror, not in this working tree,
+  // and a mirror has no .commit-condom of its own. Copy the record into the machine-wide
+  // ledger so the acknowledgement reaches the place the refusal came from.
+  try {
+    const ledger = overrideLedgerDir(repoName);
+    fs.mkdirSync(ledger, { recursive: true });
+    fs.writeFileSync(path.join(ledger, path.basename(file)), JSON.stringify(record, null, 2) + '\n');
+  } catch (e) {
+    err(`cc override: warning: could not write the machine-wide ledger (${(e as Error).message}). The mirror gate will not see this override.`);
+  }
   out(JSON.stringify({ ok: true, file, sha: full, lang, words }, null, 2));
   out('This override applies to THAT commit and language only. Re-run the push.');
   return 0;
