@@ -19,7 +19,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { execFileSync } from 'child_process';
 
-import { loadPolicy, overrideLedgerDir } from './config';
+import { loadPolicy, overrideLedgerDir, repoNameFor } from './config';
 import * as P from './policy';
 import * as S from './scrub';
 import * as L from './ledger';
@@ -418,7 +418,9 @@ function cmdOverride(): number {
   let full = sha;
   try { full = execFileSync('git', ['-C', repoDir, 'rev-parse', sha], { encoding: 'utf8' }).trim(); } catch { /* keep as given */ }
   const short = full.slice(0, 8);
-  const repoName = path.basename(repoDir);
+  // Name the record after the repository the gate will look up (the remote), not after
+  // whatever this directory happens to be called.
+  const repoName = repoNameFor(repoDir);
   const dir = path.join(repoDir, '.commit-condom');
   fs.mkdirSync(dir, { recursive: true });
   const stamp = Math.floor(Date.now() / 1000);
