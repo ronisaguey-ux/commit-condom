@@ -213,6 +213,16 @@ export function createProxy(cfg: ProxyConfigInput): ProxyHandle {
     if (!fs.existsSync(path.join(dir, 'HEAD'))) {
       const r = await run('git', ['clone', '--mirror', '--quiet', url, dir], { env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
       if (r.code !== 0) throw new Error(`mirror clone failed: ${redact(r.stderr).trim().slice(0, 200)}`);
+      // GitHub is sha1-only, but a clone of an EMPTY remote takes its format
+      // from the pushing client, so one sha256 push could leave a mirror no
+      // sha1 client can ever push to ("the receiving end does not support this
+      // repository's hash algorithm"). Pin the mirror to sha1 at creation.
+      const fmt = await run('git', ['-C', dir, 'rev-parse', '--show-object-format']);
+      if (fmt.stdout.trim() === 'sha256') {
+        fs.rmSync(dir, { recursive: true, force: true });
+        const init = await run('git', ['init', '--bare', '--quiet', '-b', 'main', '--object-format=sha1', dir]);
+        if (init.code !== 0) throw new Error(`mirror init failed: ${redact(init.stderr).trim().slice(0, 200)}`);
+      }
     } else {
       const r = await run('git', ['-C', dir, 'fetch', '--prune', '--quiet', url, '+refs/heads/*:refs/heads/*', '+refs/tags/*:refs/tags/*'],
         { env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
@@ -228,6 +238,20 @@ export function createProxy(cfg: ProxyConfigInput): ProxyHandle {
     const rewriteAllow = (process.env.CC_ALLOW_REWRITE || '')
       .split(',').map((s) => s.trim()).filter(Boolean);
     const rewriting = rewriteAllow.includes(`${owner}/${repo}`);
+    // A `--mirror` clone also copies the machine template's CLIENT hooks (pre-push,
+    // commit-msg) into the mirror. They are inert for incoming pushes, but the proxy's own
+    // forward push RUNS them — and in a bare mirror there are no remote-tracking refs, so the
+    // client-side reader sees the whole history and rejects the forward on commits the
+    // pre-receive gate has just accepted. Only pre-receive belongs on a server.
+    //
+    // This purge is UNCONDITIONAL: it used to live in the else branch below, so any repo on
+    // the CC_ALLOW_REWRITE list kept those client hooks and every forward push died inside
+    // them ("rejected, missing or wrong gate token"), with nothing on the client explaining
+    // why. Removing a client hook from a bare mirror is safe in both modes.
+    await run('git', ['-C', dir, 'config', 'core.hooksPath', path.join(dir, 'hooks')]);
+    for (const name of ['pre-push', 'commit-msg']) {
+      try { fs.rmSync(path.join(dir, 'hooks', name), { force: true }); } catch { /* nothing to remove */ }
+    }
     if (rewriting) {
       config.log(`⚠ REWRITE BYPASS ENGAGED for ${owner}/${repo}: gates disabled by CC_ALLOW_REWRITE`);
       for (const h of ['pre-receive', 'pre-receive.commit-condom']) {
@@ -245,14 +269,6 @@ export function createProxy(cfg: ProxyConfigInput): ProxyHandle {
     // passes the remote check by never running it. Pin the mirror to its own
     // hooks directory, in the mirror's own config, before chaining.
     await run('git', ['-C', dir, 'config', 'core.hooksPath', path.join(dir, 'hooks')]);
-    // A `--mirror` clone also copies the machine template's CLIENT hooks (pre-push,
-    // commit-msg) into the mirror. They are inert for incoming pushes, but the proxy's own
-    // forward push RUNS them — and in a bare mirror there are no remote-tracking refs, so the
-    // client-side reader sees the whole history and rejects the forward on commits the
-    // pre-receive gate has just accepted. Only pre-receive belongs on a server.
-    for (const name of ['pre-push', 'commit-msg']) {
-      try { fs.rmSync(path.join(dir, 'hooks', name), { force: true }); } catch { /* nothing to remove */ }
-    }
     // Chain the security gate around commit-condom's pre-receive hook. Done
     // after install-hooks because that call rewrites the hook from scratch.
     if (config.felicityGate) {
