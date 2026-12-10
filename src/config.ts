@@ -42,17 +42,9 @@ export const DEFAULTS: Policy = {
       + 'Say yes if it is intentional and necessary; revert and switch to a better language if you '
       + 'realise this was a mistake.',
   },
-  block_diff_patterns: [
-    '(?i)(ghp_[A-Za-z0-9]{20,})',
-    '(?i)(github_pat_[A-Za-z0-9_]{30,})',
-    '(?i)(sk-[A-Za-z0-9_-]{20,})',
-    '(?i)-----BEGIN [A-Z ]*PRIVATE KEY-----',
-    '(?i)(AKIA[0-9A-Z]{16})',
-    '(?i)(AIzaSy[A-Za-z0-9_-]{33})',
-    '(?i)((?:sk|rk)_(?:live|test)_[0-9a-zA-Z]{24,})',
-    '(?i)(xox[baprs]-[0-9a-zA-Z]{10,48})',
-    '(?i)(aws_secret_access_key\\s*=\\s*[\'"][A-Za-z0-9/+=]{20,})',
-  ],
+  // Secret detection belongs to shengcun alone (see secret-gate.ts). A regex list here would be a
+  // second, cruder secret detector that blocks fixtures shengcun grades LOW, so it stays empty.
+  block_diff_patterns: [],
 };
 
 /** A real runtime check for "a JSON object we can merge from". */
