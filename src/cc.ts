@@ -23,7 +23,7 @@ import { loadPolicy, overrideLedgerDir } from './config';
 import * as P from './policy';
 import * as S from './scrub';
 import * as L from './ledger';
-import * as G from './gitleaks';
+import * as SG from './secret-gate';
 import { CommitInfo, EvaluateResult, GitleaksScanResult, Policy, PrePushRef, RefUpdate } from './types';
 
 const argv = process.argv.slice(2);
@@ -99,9 +99,9 @@ function gate(
     ? P.inspectShas(repoDir, P.listNewCommits(repoDir, head), policy)
     : P.inspectCommits(repoDir, base, head, policy, ref);
   const result = P.evaluate(commits, policy);
-  // The optional second secret gate. Only paid for when a policy or CC_GITLEAKS turns it on,
-  // and it can only ADD violations — the regex gate's verdict is never softened.
-  const gl = G.scan(repoDir, { base, head, policy });
+  // The secret gate (shengcun by default; see secret-gate.ts). It can only ADD violations, so the
+  // regex gate's verdict is never softened.
+  const gl = SG.scan(repoDir, { base, head, policy });
   if (!gl.ok) {
     result.violations.push(...gl.violations);
     result.ok = false;
@@ -205,7 +205,7 @@ function cmdPrePush(): number {
       err(`commit-condom: could not scrub ${localSha.slice(0, 8)} (${errorLine(e)}); leaving it to the remote gate.`);
     }
     const result = P.evaluate(commits, policy);
-    const gl = G.scan(repoDir, { base: base || '', head: localSha, policy });
+    const gl = SG.scan(repoDir, { base: base || '', head: localSha, policy });
     if (!gl.ok) { result.violations.push(...gl.violations); result.ok = false; }
     if (!result.ok) { rejected = true; messages.push(P.formatRejection(result)); }
   }
@@ -251,7 +251,7 @@ function cmdCommitMsg(): number {
   // and secret rules unenforced locally — the three that actually bite.
   const staged = P.inspectStaged(repoDir, { subject, body }, policy);
   const result = P.evaluate([staged], policy);
-  const gl = G.scan(repoDir, { staged: true, policy });
+  const gl = SG.scan(repoDir, { staged: true, policy });
   if (!gl.ok) { result.violations.push(...gl.violations); result.ok = false; }
   if (!result.ok) {
     err('commit-condom: this commit would be REJECTED ON PUSH — refusing it locally so it is never created.');
