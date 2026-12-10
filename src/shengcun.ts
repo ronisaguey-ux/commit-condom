@@ -112,6 +112,18 @@ function unavailable(detail: string): Violation {
   };
 }
 
+/** Documentation and test fixtures are graded LOW, the same as shengcun's file scanner grades them. */
+const DOC_SUFFIXES = ['.md', '.mdx', '.rst', '.txt', '.adoc'];
+const FIXTURE_DIRS = ['test', 'tests', 'spec', 'fixtures', 'fixture', 'mock', 'mocks', '__tests__'];
+
+export function gradedLow(file: string): boolean {
+  if (!file || file === '?') return false;
+  const lower = file.toLowerCase();
+  if (DOC_SUFFIXES.some((x) => lower.endsWith(x))) return true;
+  const parts = lower.split('/');
+  return parts.slice(0, -1).some((d) => FIXTURE_DIRS.includes(d)) || /\.(test|spec)\.[a-z]+$/.test(lower);
+}
+
 interface ShengcunFinding {
   severity?: unknown;
   rule_id?: unknown;
@@ -181,7 +193,7 @@ export function scan(
     if (seen.has(key)) continue;
     seen.add(key);
     const sha = origin?.commit ?? '';
-    if (String(f.severity ?? '').toUpperCase() === 'LOW') {
+    if (String(f.severity ?? '').toUpperCase() === 'LOW' || gradedLow(origin?.file ?? '')) {
       // LOW is shengcun's grade for a secret in a fixture or document: a warning, not a silent pass.
       // It needs a deliberate, recorded override for THIS commit, exactly like a soft language block.
       if (sha && overriddenForCommit(policy, sha, sha, LOW_OVERRIDE_LANG)) continue;
