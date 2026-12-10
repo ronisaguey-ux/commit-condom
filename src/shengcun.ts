@@ -124,6 +124,22 @@ export function gradedLow(file: string): boolean {
   return parts.slice(0, -1).some((d) => FIXTURE_DIRS.includes(d)) || /\.(test|spec)\.[a-z]+$/.test(lower);
 }
 
+/**
+ * `secrets --stdin --redact` echoes the redacted input to stdout before the findings, so the
+ * findings are the JSON array at the end of the output. Find the last array that parses.
+ */
+export function extractFindings(out: string): ShengcunFinding[] {
+  const text = out.trimEnd();
+  for (let i = text.lastIndexOf('['); i >= 0; i = text.lastIndexOf('[', i - 1)) {
+    try {
+      const parsed: unknown = JSON.parse(text.slice(i));
+      if (Array.isArray(parsed)) return parsed as ShengcunFinding[];
+    } catch { /* not the findings array; keep looking earlier */ }
+    if (i === 0) break;
+  }
+  throw new Error('no findings array in shengcun output');
+}
+
 interface ShengcunFinding {
   severity?: unknown;
   rule_id?: unknown;
@@ -172,9 +188,7 @@ export function scan(
 
   let findings: ShengcunFinding[];
   try {
-    const parsed: unknown = JSON.parse(String(res.stdout || '[]').trim() || '[]');
-    if (!Array.isArray(parsed)) throw new Error('not an array');
-    findings = parsed as ShengcunFinding[];
+    findings = extractFindings(String(res.stdout || ''));
   } catch {
     return { enabled: true, ok: false, violations: [unavailable(`shengcun exited ${res.status} with output that is not a findings list; refusing to treat that as a pass.`)], note: 'shengcun: unparsable' };
   }
