@@ -1,0 +1,184 @@
+'use strict';
+/**
+ * shengcun — the default secret gate.
+ *
+ * shengcun's secret catalogue (its own rules, plus the gitleaks rules it carries with MIT
+ * attribution, plus validators and a placeholder filter) scans only the lines a push ADDS. Those
+ * lines are pulled from git, labelled with their file and commit, and piped to
+ * `shengcun secrets --stdin --json --redact`. A finding is mapped back to the file and commit
+ * that introduced it. The secret value is never echoed: the redacted snippet is dropped too.
+ *
+ * FAIL CLOSED, as the gitleaks gate does: if shengcun is enabled and cannot run, cannot be parsed,
+ * or errors, that is a violation.
+ *
+ * Config (policy.shengcun, all optional):
+ *   command   argv to run shengcun   default ["python3", "-m", "shengcun.cli"]
+ *   cwd       directory the command runs from (the shengcun checkout)   default $SHENGCUN_HOME or ~/Roni_workspace/shengcun
+ *   timeout   seconds before the scan is abandoned   default 120
+ *   enabled   ignored: shengcun is the default gate; CC_SECRET_SCANNER selects another
+ */
+
+import { spawnSync } from 'child_process';
+import * as os from 'os';
+import * as path from 'path';
+
+import { GitleaksScanResult, Policy, Violation } from './types';
+
+export interface ShengcunSettings {
+  command: string[];
+  cwd: string;
+  timeout: number;
+}
+
+const DEFAULT_CWD = path.join(os.homedir(), 'Roni_workspace', 'shengcun');
+
+/** The one shengcun subcommand commit-condom may call: secret detection. */
+export const SHENGCUN_SUBCOMMAND = 'secrets';
+
+export function settings(policy: Policy = {}): ShengcunSettings {
+  const raw: unknown = (policy as Record<string, unknown>).shengcun;
+  const block: Record<string, unknown> = typeof raw === 'object' && raw !== null ? raw as Record<string, unknown> : {};
+  const command = Array.isArray(block.command) && block.command.length
+    ? (block.command as unknown[]).map(String)
+    : ['python3', '-m', 'shengcun.cli'];
+  const cwd = typeof block.cwd === 'string' && block.cwd ? block.cwd : (process.env.SHENGCUN_HOME || DEFAULT_CWD);
+  const timeout = Number(block.timeout) > 0 ? Number(block.timeout) : 120;
+  return { command, cwd, timeout };
+}
+
+/** One added line of the range under review, with where it came from. */
+export interface AddedLine {
+  file: string;
+  commit: string;
+  text: string;
+}
+
+/**
+ * Parse `git log -p -U0` (or `git diff --cached -U0`) output into added lines.
+ * Exposed for tests; the commit label is empty for the staged index.
+ */
+export function parseAdded(patch: string): AddedLine[] {
+  const out: AddedLine[] = [];
+  let commit = '';
+  let file = '';
+  for (const raw of patch.split('\n')) {
+    if (raw.startsWith('COMMIT:')) { commit = raw.slice(7).trim().slice(0, 12); file = ''; continue; }
+    if (raw.startsWith('+++ ')) {
+      const p = raw.slice(4).trim();
+      file = p === '/dev/null' ? '' : p.replace(/^b\//, '');
+      continue;
+    }
+    if (raw.startsWith('+') && !raw.startsWith('+++')) {
+      out.push({ file: file || '?', commit, text: raw.slice(1) });
+    }
+  }
+  return out;
+}
+
+function diffText(repoDir: string, base: string, head: string, staged: boolean): { patch: string; ok: boolean; detail: string } {
+  const args = staged
+    ? ['-C', repoDir, 'diff', '--cached', '-U0', '--no-color', '--no-ext-diff']
+    : ['-C', repoDir, 'log', '-p', '-U0', '--no-color', '--no-ext-diff', '--format=COMMIT:%H', ...rangeArgs(base, head)];
+  const res = spawnSync('git', args, { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, timeout: 120000 });
+  if (res.error || res.status !== 0) {
+    return { patch: '', ok: false, detail: `git could not produce the diff: ${res.error ? res.error.message : (res.stderr || '').trim()}` };
+  }
+  return { patch: res.stdout || '', ok: true, detail: '' };
+}
+
+function rangeArgs(base: string, head: string): string[] {
+  const b = String(base || '');
+  const h = String(head || 'HEAD');
+  if (!b || /^0+$/.test(b)) return [h, '--not', '--all'];
+  return [`${b}..${h}`];
+}
+
+function unavailable(detail: string): Violation {
+  return {
+    code: 'SHENGCUN_UNAVAILABLE',
+    sha: '',
+    detail,
+    fix: 'Check policy.shengcun (command, cwd) or SHENGCUN_HOME. This gate fails closed on purpose: an enabled gate that cannot run must not pass.',
+  };
+}
+
+interface ShengcunFinding {
+  rule_id?: unknown;
+  title?: unknown;
+  line_number?: unknown;
+}
+
+/**
+ * Scan the lines a push adds (or the staged index) for secrets with shengcun.
+ * Returns the same verdict shape as the gitleaks gate, so the caller does not change.
+ */
+export function scan(
+  repoDir: string,
+  { base = '', head = 'HEAD', staged = false, policy = {} }: { base?: string; head?: string; staged?: boolean; policy?: Policy } = {},
+): GitleaksScanResult {
+  const s = settings(policy);
+  const d = diffText(repoDir, base, head, staged);
+  if (!d.ok) return { enabled: true, ok: false, violations: [unavailable(d.detail)], note: 'shengcun: diff failed' };
+
+  const added = parseAdded(d.patch);
+  if (added.length === 0) return { enabled: true, ok: true, violations: [], note: 'shengcun: nothing added' };
+
+  const text = added.map((a) => a.text).join('\n');
+  // Only shengcun's secret detection is used. Its wider security scanners are not reliable
+  // enough to gate a push yet, so this wrapper never invokes another subcommand.
+  const [bin, ...pre] = s.command;
+  const args = [...pre, SHENGCUN_SUBCOMMAND, '--stdin', '--json', '--redact'];
+  const res = spawnSync(bin, args, {
+    input: text,
+    encoding: 'utf8',
+    cwd: s.cwd,
+    env: { ...process.env, PYTHONPATH: s.cwd, PYTHONWARNINGS: 'ignore' },
+    timeout: s.timeout * 1000,
+    maxBuffer: 64 * 1024 * 1024,
+  });
+
+  if (res.error && (res.error as NodeJS.ErrnoException).code === 'ENOENT') {
+    return { enabled: true, ok: false, violations: [unavailable(`shengcun command "${bin}" is not runnable.`)], note: 'shengcun: missing' };
+  }
+  if (res.error && (res.error as NodeJS.ErrnoException).code === 'ETIMEDOUT') {
+    return { enabled: true, ok: false, violations: [unavailable(`shengcun did not finish within ${s.timeout}s.`)], note: 'shengcun: timeout' };
+  }
+  if (res.error) {
+    return { enabled: true, ok: false, violations: [unavailable(`shengcun could not run: ${res.error.message}`)], note: 'shengcun: error' };
+  }
+
+  let findings: ShengcunFinding[];
+  try {
+    const parsed: unknown = JSON.parse(String(res.stdout || '[]').trim() || '[]');
+    if (!Array.isArray(parsed)) throw new Error('not an array');
+    findings = parsed as ShengcunFinding[];
+  } catch {
+    return { enabled: true, ok: false, violations: [unavailable(`shengcun exited ${res.status} with output that is not a findings list; refusing to treat that as a pass.`)], note: 'shengcun: unparsable' };
+  }
+
+  const violations: Violation[] = [];
+  const seen = new Set<string>();
+  for (const f of findings) {
+    const n = Number(f.line_number);
+    const origin = Number.isFinite(n) && n >= 1 && n <= added.length ? added[n - 1] : undefined;
+    const where = origin ? `${origin.file}${origin.commit ? ` @ ${origin.commit}` : ' (staged)'}` : 'an added line';
+    const rule = String(f.rule_id ?? 'unknown-rule');
+    const title = String(f.title ?? 'secret detected');
+    const key = `${where}|${rule}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    violations.push({
+      code: 'SHENGCUN_SECRET',
+      sha: origin?.commit ?? '',
+      detail: `${where} looks like a secret (${rule}: ${title}).`,
+      fix: 'Remove it from the commit and rotate the credential. For a false positive, add an allowlist entry in shengcun, do not disable the gate.',
+    });
+  }
+
+  return {
+    enabled: true,
+    ok: violations.length === 0,
+    violations,
+    note: `shengcun: ${violations.length} finding(s)`,
+  };
+}
