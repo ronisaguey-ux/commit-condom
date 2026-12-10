@@ -55,6 +55,8 @@ export interface AddedLine {
   file: string;
   commit: string;
   text: string;
+  /** The line number in the file after the change (the line an editor shows). */
+  line: number;
 }
 
 /**
@@ -65,6 +67,7 @@ export function parseAdded(patch: string): AddedLine[] {
   const out: AddedLine[] = [];
   let commit = '';
   let file = '';
+  let newLine = 0;
   for (const raw of patch.split('\n')) {
     if (raw.startsWith('COMMIT:')) { commit = raw.slice(7).trim().slice(0, 12); file = ''; continue; }
     if (raw.startsWith('+++ ')) {
@@ -72,8 +75,11 @@ export function parseAdded(patch: string): AddedLine[] {
       file = p === '/dev/null' ? '' : p.replace(/^b\//, '');
       continue;
     }
+    const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw);
+    if (hunk) { newLine = Number(hunk[1]) - 1; continue; }
     if (raw.startsWith('+') && !raw.startsWith('+++')) {
-      out.push({ file: file || '?', commit, text: raw.slice(1) });
+      newLine += 1;
+      out.push({ file: file || '?', commit, text: raw.slice(1), line: newLine });
     }
   }
   return out;
@@ -166,7 +172,9 @@ export function scan(
   for (const f of findings) {
     const n = Number(f.line_number);
     const origin = Number.isFinite(n) && n >= 1 && n <= added.length ? added[n - 1] : undefined;
-    const where = origin ? `${origin.file}${origin.commit ? ` @ ${origin.commit}` : ' (staged)'}` : 'an added line';
+    const where = origin
+      ? `${origin.file}:${origin.line}${origin.commit ? ` @ ${origin.commit}` : ' (staged)'}`
+      : 'an added line';
     const rule = String(f.rule_id ?? 'unknown-rule');
     const title = String(f.title ?? 'secret detected');
     const key = `${where}|${rule}`;
