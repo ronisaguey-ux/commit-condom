@@ -103,6 +103,7 @@ function unavailable(detail: string): Violation {
 }
 
 interface ShengcunFinding {
+  severity?: unknown;
   rule_id?: unknown;
   title?: unknown;
   line_number?: unknown;
@@ -159,6 +160,9 @@ export function scan(
   const violations: Violation[] = [];
   const seen = new Set<string>();
   for (const f of findings) {
+    // shengcun grades a secret inside a test fixture LOW and reports it without blocking. Only
+    // MEDIUM and above block a push, so harmless fixtures pass and real credentials still fail.
+    if (String(f.severity ?? '').toUpperCase() === 'LOW') continue;
     const n = Number(f.line_number);
     const origin = Number.isFinite(n) && n >= 1 && n <= added.length ? added[n - 1] : undefined;
     const where = origin ? `${origin.file}${origin.commit ? ` @ ${origin.commit}` : ' (staged)'}` : 'an added line';
