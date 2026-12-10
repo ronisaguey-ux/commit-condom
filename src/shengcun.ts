@@ -22,7 +22,11 @@ import { spawnSync } from 'child_process';
 import * as os from 'os';
 import * as path from 'path';
 
+import { overriddenForCommit } from './policy';
 import { GitleaksScanResult, Policy, Violation } from './types';
+
+/** The override language key for a LOW secret finding: `cc override --lang secret-low`. */
+export const LOW_OVERRIDE_LANG = 'secret-low';
 
 export interface ShengcunSettings {
   command: string[];
@@ -160,9 +164,6 @@ export function scan(
   const violations: Violation[] = [];
   const seen = new Set<string>();
   for (const f of findings) {
-    // shengcun grades a secret inside a test fixture LOW and reports it without blocking. Only
-    // MEDIUM and above block a push, so harmless fixtures pass and real credentials still fail.
-    if (String(f.severity ?? '').toUpperCase() === 'LOW') continue;
     const n = Number(f.line_number);
     const origin = Number.isFinite(n) && n >= 1 && n <= added.length ? added[n - 1] : undefined;
     const where = origin ? `${origin.file}${origin.commit ? ` @ ${origin.commit}` : ' (staged)'}` : 'an added line';
@@ -171,9 +172,24 @@ export function scan(
     const key = `${where}|${rule}`;
     if (seen.has(key)) continue;
     seen.add(key);
+    const sha = origin?.commit ?? '';
+    if (String(f.severity ?? '').toUpperCase() === 'LOW') {
+      // LOW is shengcun's grade for a secret in a fixture or document: a warning, not a silent pass.
+      // It needs a deliberate, recorded override for THIS commit, exactly like a soft language block.
+      if (sha && overriddenForCommit(policy, sha, sha, LOW_OVERRIDE_LANG)) continue;
+      violations.push({
+        code: 'SHENGCUN_LOW_SECRET',
+        sha,
+        detail: `${where} looks like a secret (${rule}: ${title}), graded LOW by shengcun. Confirm it is a fixture or documentation, not a live credential.`,
+        fix: `Read the warning above, then acknowledge it deliberately - there is no flag that skips it:\n`
+          + `    cc override --repo <this repo> --sha ${sha || 'STAGED'} --lang ${LOW_OVERRIDE_LANG} --reason "<5-30 words why this is a fixture or doc>"\n`
+          + `  That unblocks THIS commit only. A real credential must be removed and rotated instead.`,
+      });
+      continue;
+    }
     violations.push({
       code: 'SHENGCUN_SECRET',
-      sha: origin?.commit ?? '',
+      sha,
       detail: `${where} looks like a secret (${rule}: ${title}).`,
       fix: 'Remove it from the commit and rotate the credential. For a false positive, add an allowlist entry in shengcun, do not disable the gate.',
     });
