@@ -15,6 +15,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
+import { execFileSync } from 'child_process';
 
 import { Policy, PolicyLoadResult } from './types';
 
@@ -117,6 +118,22 @@ export function overrideLedgerDir(repoName: string): string {
   return path.join(home, "overrides", repoName.replace(/\.git$/, ""));
 }
 
+/**
+ * The name the GATE knows this repository by.
+ *
+ * A working clone can be called anything on disk (`/tmp/x/routine-test`), while the mirror the
+ * gate reads is always `<owner>/<remote repo>`. Deriving the ledger key from the remote URL is
+ * what makes an acknowledgement made in a scratch clone reach the gate that refused it.
+ */
+export function repoNameFor(repoDir: string): string {
+  try {
+    const url = execFileSync('git', ['-C', repoDir, 'config', '--get', 'remote.origin.url'], { encoding: 'utf8' }).trim();
+    const last = url.split(/[\\/]/).pop() || '';
+    if (last) return last.replace(/\.git$/, '');
+  } catch { /* not a git repo, or no remote: the directory name is the best guess */ }
+  return path.basename(path.resolve(repoDir)).replace(/\.git$/, "");
+}
+
 function readOverrideDir(dir: string): Array<{ sha: string; lang: string; reason: string; repo?: string; at?: string }> {
   const rows: Array<{ sha: string; lang: string; reason: string; repo?: string; at?: string }> = [];
   let names: string[] = [];
@@ -136,8 +153,13 @@ function readOverrideDir(dir: string): Array<{ sha: string; lang: string; reason
 export function resolveLanguageOverrides(repoDir?: string): Array<{ sha: string; lang: string; reason: string; repo?: string; at?: string }> {
   if (!repoDir) return [];
   const out = readOverrideDir(path.join(repoDir, ".commit-condom"));
-  for (const row of readOverrideDir(overrideLedgerDir(path.basename(repoDir)))) {
-    if (!out.some((o) => o.sha === row.sha && o.lang === row.lang)) out.push(row);
+  // A working clone and its mirror are different directories with different names: read the
+  // ledger under the directory name AND under the remote repository name.
+  const names = new Set([path.basename(path.resolve(repoDir)), repoNameFor(repoDir)]);
+  for (const name of names) {
+    for (const row of readOverrideDir(overrideLedgerDir(name))) {
+      if (!out.some((o) => o.sha === row.sha && o.lang === row.lang)) out.push(row);
+    }
   }
   return out;
 }
