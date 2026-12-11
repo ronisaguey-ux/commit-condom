@@ -204,8 +204,18 @@ export function languageOf(path: string): string {
  */
 export function overriddenForCommit(policy: Policy, shaShort: string, shaFull: string, lang: string): boolean {
   const list = policy.language_overrides || [];
+  // The refusal offers `--sha STAGED` because the pre-commit check runs before a commit object
+  // exists. Treat that literal (and `*`) as "the next commit of this language in this repo",
+  // otherwise the exact command the gate printed could never satisfy the gate.
+  const wildcard = (s: string) => {
+    const v = String(s || "").trim().toUpperCase();
+    return v === "STAGED" || v === "*";
+  };
   return list.some((o) => String(o.lang).toLowerCase() === lang
-    && (String(o.sha) === shaFull || String(o.sha).startsWith(shaShort) || shaShort.startsWith(String(o.sha).slice(0, 7))));
+    && (wildcard(o.sha)
+      || String(o.sha) === shaFull
+      || String(o.sha).startsWith(shaShort)
+      || shaShort.startsWith(String(o.sha).slice(0, 7))));
 }
 
 export function evaluate(commits: CommitInfo[], policy: Policy = {}): EvaluateResult {
