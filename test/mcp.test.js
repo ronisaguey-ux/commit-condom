@@ -10,7 +10,7 @@ const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
 
-const M = require('../mcp/server');
+const M = require('../dist/mcp');
 const L = require('../dist/ledger');
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-mcp-'));
@@ -37,7 +37,7 @@ t('cc_status reports the branch and the policy in force', () => {
 });
 
 t('cc_plan groups a dirty tree into policy-sized commits', () => {
-  for (const f of ['a', 'b', 'c', 'd']) fs.writeFileSync(path.join(repo, `src_${f}.js`), 'x\n');
+  for (const f of ['a', 'b', 'c', 'd']) fs.writeFileSync(path.join(repo, `src_${f}.ts`), 'x\n');
   const plan = M.callPlan({ repo });
   assert.strictEqual(plan.files, 4);
   assert.ok(plan.commits >= 2, 'four files with a cap of 2 must plan at least two commits: ' + JSON.stringify(plan));
@@ -45,20 +45,20 @@ t('cc_plan groups a dirty tree into policy-sized commits', () => {
 });
 
 t('cc_commit REFUSES too many paths', () => {
-  const r = M.callCommit({ repo, paths: ['src_a.js', 'src_b.js', 'src_c.js'], message: 'feat(x): add three (test)' });
+  const r = M.callCommit({ repo, paths: ['src_a.ts', 'src_b.ts', 'src_c.ts'], message: 'feat(x): add three (test)' });
   assert.strictEqual(r.committed, false);
   assert.strictEqual(r.code, 'TOO_MANY_FILES');
   assert.match(r.fix, /cc_plan/);
 });
 
 t('cc_commit REFUSES a non-conventional message', () => {
-  const r = M.callCommit({ repo, paths: ['src_a.js'], message: 'added some stuff' });
+  const r = M.callCommit({ repo, paths: ['src_a.ts'], message: 'added some stuff' });
   assert.strictEqual(r.committed, false);
   assert.strictEqual(r.code, 'NOT_CONVENTIONAL');
 });
 
 t('cc_commit accepts a valid atomic commit and records it', () => {
-  const r = M.callCommit({ repo, paths: ['src_a.js', 'src_b.js'], message: 'feat(src): add a and b (need modules)' });
+  const r = M.callCommit({ repo, paths: ['src_a.ts', 'src_b.ts'], message: 'feat(src): add a and b (need modules)' });
   assert.strictEqual(r.committed, true, JSON.stringify(r));
   assert.match(r.sha, /^[0-9a-f]{40}$/);
   assert.strictEqual(r.files, 2);
@@ -72,7 +72,7 @@ t('cc_check passes the commit it just made', () => {
 });
 
 t('cc_check reports the violations on a bad commit', () => {
-  fs.writeFileSync(path.join(repo, 'big.js'), 'y\n');
+  fs.writeFileSync(path.join(repo, 'big.ts'), 'y\n');
   g(['add', '.']);
   g(['commit', '-q', '-m', 'nope']);
   const r = M.callCheck({ repo, range: 'HEAD~1..HEAD' });
