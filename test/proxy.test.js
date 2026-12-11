@@ -44,7 +44,7 @@ const policy = path.join(TMP, 'policy.json');
 fs.writeFileSync(policy, JSON.stringify(require('../policy.example.json')));
 
 const proxy = spawn(process.execPath, [
-  path.join(ROOT, 'bin', 'cc-proxy.js'),
+  path.join(ROOT, 'dist', 'cc-proxy.js'),
   '--port', String(PORT), '--upstream', 'file://' + GH, '--data', path.join(TMP, 'data'), '--policy', policy,
 ], { env: { ...process.env, CC_PAT: 'placeholder-token-for-test', CC_GATE_TOKEN: GATE_TOKEN }, stdio: ['ignore', 'pipe', 'pipe'] });
 let proxyOut = '';
@@ -82,7 +82,7 @@ waitForListen(() => {
 
   // ── the monolith must be rejected at the proxy ─────────────────────────────────
   t('a monolith push is REJECTED through the proxy', () => {
-    for (const f of ['a', 'b', 'c', 'd']) fs.writeFileSync(path.join(clone, `src_${f}.js`), 'x\n');
+    for (const f of ['a', 'b', 'c', 'd']) fs.writeFileSync(path.join(clone, `src_${f}.ts`), 'x\n');
     git(clone, ['add', '.']);
     git(clone, ['commit', '-q', '-m', 'stuff and things']);
     let out = '', code = 0;
@@ -109,8 +109,8 @@ waitForListen(() => {
   // ── the split must pass and reach upstream ─────────────────────────────────────
   t('a properly split push is ACCEPTED and forwarded upstream', () => {
     git(clone, ['reset', '-q', '--mixed', 'HEAD~1']);
-    git(clone, ['add', 'src_a.js', 'src_b.js']); git(clone, ['commit', '-q', '-m', 'feat(src): add a and b (need modules)']);
-    git(clone, ['add', 'src_c.js', 'src_d.js']); git(clone, ['commit', '-q', '-m', 'feat(src): add c and d (need modules)']);
+    git(clone, ['add', 'src_a.ts', 'src_b.ts']); git(clone, ['commit', '-q', '-m', 'feat(src): add a and b (need modules)']);
+    git(clone, ['add', 'src_c.ts', 'src_d.ts']); git(clone, ['commit', '-q', '-m', 'feat(src): add c and d (need modules)']);
     fs.writeFileSync(path.join(clone, 'docs.md'), 'd\n');
     git(clone, ['add', 'docs.md']); git(clone, ['commit', '-q', '-m', 'docs: add docs (none existed)']);
     const out = execFileSync('git', ['-c', 'core.hooksPath=/tmp/opencode/no-hooks', '-C', clone, 'push', 'origin', 'main'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });

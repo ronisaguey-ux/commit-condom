@@ -20,6 +20,63 @@ const t = (name, fn) => {
   catch (e) { console.log('FAIL ' + name + '\n     ' + String(e.message).split('\n')[0]); fail++; }
 };
 
+// Language gates (owner, 2026-12-07): JS is soft-blocked with an override prompt,
+// a hard-blocked language has no override, and other languages are untouched.
+const jsCommit = (pathName) => [{ short: 'cccccccc', subject: 'feat(x): y',
+  files: [{ path: pathName, added: 10, deleted: 0 }], added: 10, deleted: 0, lines: 10 }];
+
+t('a .js file is soft-blocked with the JS message', () => {
+  const r = P.evaluate(jsCommit('app/thing.js'),
+    { language_blocks: { hard: [], soft: ['js'] },
+      language_block_messages: { js: 'JavaScript is the worst language' } });
+  const v = r.violations.find((x) => x.code === 'LANGUAGE_SOFT_BLOCKED');
+  assert.ok(v, 'expected LANGUAGE_SOFT_BLOCKED');
+  assert.ok(/JavaScript is the worst language/.test(v.detail));
+  assert.ok(/cc override/.test(v.fix) && /--reason/.test(v.fix));
+});
+
+t('the soft block lifts for an explicit override', () => {
+  const r = P.evaluate(jsCommit('app/thing.js'),
+    { language_blocks: { hard: [], soft: ['js'] }, language_soft_overrides: ['js'] });
+  assert.strictEqual(r.violations.filter((x) => x.code.startsWith('LANGUAGE_')).length, 0);
+});
+
+t('a hard-blocked language has no override', () => {
+  const r = P.evaluate(jsCommit('app/thing.js'),
+    { language_blocks: { hard: ['js'], soft: [] }, language_soft_overrides: ['js'] });
+  assert.ok(r.violations.some((x) => x.code === 'LANGUAGE_HARD_BLOCKED'));
+  assert.strictEqual(r.violations.filter((x) => x.code === 'LANGUAGE_SOFT_BLOCKED').length, 0);
+});
+
+t('a soft block names the override command and the rationale', () => {
+  const r = P.evaluate(jsCommit('app/thing.js'),
+    { language_blocks: { hard: [], soft: ['js'] }, language_block_messages: { js: 'JS blocked' } });
+  const v = r.violations.find((x) => x.code === 'LANGUAGE_SOFT_BLOCKED');
+  assert.ok(/cc override/.test(v.fix), 'fix must name the override command');
+  assert.ok(/--reason/.test(v.fix), 'fix must demand a rationale');
+});
+
+t('a recorded rationale for THIS commit lifts the soft block', () => {
+  const r = P.evaluate(jsCommit('app/thing.js'),
+    { language_blocks: { hard: [], soft: ['js'] },
+      language_overrides: [{ sha: 'cccccccc', lang: 'js', reason: 'one two three four five' }] });
+  assert.strictEqual(r.violations.filter((x) => x.code === 'LANGUAGE_SOFT_BLOCKED').length, 0);
+});
+
+t('a rationale for a DIFFERENT commit does not lift it', () => {
+  const r = P.evaluate(jsCommit('app/thing.js'),
+    { language_blocks: { hard: [], soft: ['js'] },
+      language_overrides: [{ sha: 'dddddddd', lang: 'js', reason: 'one two three four five' }] });
+  assert.ok(r.violations.some((x) => x.code === 'LANGUAGE_SOFT_BLOCKED'));
+});
+
+t('TypeScript and Go are not language-gated', () => {
+  for (const f of ['src/a.ts', 'cmd/a.go']) {
+    const r = P.evaluate(jsCommit(f), { language_blocks: { hard: [], soft: ['js'] } });
+    assert.strictEqual(r.violations.filter((x) => x.code.startsWith('LANGUAGE_')).length, 0, f);
+  }
+});
+
 // Identity rule: only the owner's own name may appear in a published commit.
 t('a commit under an allowed identity passes', () => {
   const r = P.evaluate([{ short: 'aaaaaaaa', subject: 'feat(x): y', files: [], added: 0, deleted: 0, lines: 0,
