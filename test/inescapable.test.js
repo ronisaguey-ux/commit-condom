@@ -55,6 +55,7 @@ fs.writeFileSync(PERMISSIVE, JSON.stringify({
   max_subject_length: 400,
   chunking: {},
   block_diff_patterns: [],
+  language_blocks: { hard: [], soft: [] },
 }));
 // The repo policy: strict.
 const STRICT = path.join(TMP, 'strict.json');
@@ -64,7 +65,7 @@ const DATA = path.join(TMP, 'data');
 const PORT = 8960 + Math.floor(Math.random() * 30);
 
 const proxy = spawn(process.execPath, [
-  path.join(ROOT, 'bin', 'cc-proxy.js'),
+  path.join(ROOT, 'dist', 'cc-proxy.js'),
   '--port', String(PORT), '--upstream', 'file://' + GH, '--data', DATA, '--policy', PERMISSIVE,
 ], { env: { ...process.env, CC_PAT: 'placeholder-token-for-test', CC_GATE_TOKEN: 'test-gate-token' }, stdio: ['ignore', 'pipe', 'pipe'] });
 let proxyOut = '';
@@ -112,14 +113,14 @@ waitForListen(() => {
 
   // ── part 1: NOT registered → the permissive machine policy lets the monolith through ──
   t('unregistered repo + permissive machine policy: a monolith is allowed (so the registry is what blocks)', () => {
-    monolith(['one.js', 'two.js', 'three.js'], 'lump it all in');
+    monolith(['one.ts', 'two.ts', 'three.ts'], 'lump it all in');
     const r = push(clone);
     assert.strictEqual(r.code, 0, 'expected the permissive machine policy to allow it: ' + r.out);
   });
 
   // ── part 2: register a STRICT policy the pusher cannot see or change ────────────────
   t('cc policy set registers the repo policy in the proxy-owned registry', () => {
-    execFileSync(process.execPath, [path.join(ROOT, 'bin', 'cc.js'), 'policy', 'set', `${OWNER}/${REPO}`, STRICT, '--data', DATA], { encoding: 'utf8' });
+    execFileSync(process.execPath, [path.join(ROOT, 'dist', 'cc.js'), 'policy', 'set', `${OWNER}/${REPO}`, STRICT, '--data', DATA], { encoding: 'utf8' });
     assert.ok(fs.existsSync(path.join(DATA, 'policies', `${OWNER}__${REPO}.json`)), 'the registry entry must exist');
   });
 
@@ -132,7 +133,7 @@ waitForListen(() => {
 
   // ── part 3: the decisive case — --no-verify must NOT escape ─────────────────────────
   t('a --no-verify monolith on a REGISTERED repo is BLOCKED by the proxy', () => {
-    monolith(['four.js', 'five.js', 'six.js'], 'sneak this past with no verify');
+    monolith(['four.ts', 'five.ts', 'six.ts'], 'sneak this past with no verify');
     const r = push(clone, { noVerify: true });
     assert.notStrictEqual(r.code, 0, 'the push must fail even with --no-verify');
     assert.match(r.out, /commit-condom/, 'the rejection must name the gate: ' + r.out);
@@ -146,17 +147,17 @@ waitForListen(() => {
 
   t('a strictly-compliant split from the same repo is accepted and forwarded', () => {
     git(clone, ['reset', '-q', '--mixed', 'HEAD~1']);
-    git(clone, ['add', 'four.js', 'five.js']); git(clone, ['commit', '-q', '-m', 'feat(src): add four and five (need modules)']);
-    git(clone, ['add', 'six.js']); git(clone, ['commit', '-q', '-m', 'feat(src): add six (need module)']);
+    git(clone, ['add', 'four.ts', 'five.ts']); git(clone, ['commit', '-q', '-m', 'feat(src): add four and five (need modules)']);
+    git(clone, ['add', 'six.ts']); git(clone, ['commit', '-q', '-m', 'feat(src): add six (need module)']);
     const r = push(clone);
     assert.strictEqual(r.code, 0, 'a compliant split must pass: ' + r.out);
     assert.match(git(UP, ['log', '--oneline', 'main']), /add six/);
   });
 
   t('the registry is removable by the operator, and then the gate relaxes again', () => {
-    execFileSync(process.execPath, [path.join(ROOT, 'bin', 'cc.js'), 'policy', 'rm', `${OWNER}/${REPO}`, '--data', DATA], { encoding: 'utf8' });
+    execFileSync(process.execPath, [path.join(ROOT, 'dist', 'cc.js'), 'policy', 'rm', `${OWNER}/${REPO}`, '--data', DATA], { encoding: 'utf8' });
     assert.ok(!fs.existsSync(path.join(DATA, 'policies', `${OWNER}__${REPO}.json`)), 'the entry should be gone');
-    monolith(['seven.js', 'eight.js', 'nine.js'], 'lump again after unregister');
+    monolith(['seven.ts', 'eight.ts', 'nine.ts'], 'lump again after unregister');
     const r = push(clone);
     assert.strictEqual(r.code, 0, 'with no registry entry the permissive machine policy applies: ' + r.out);
   });
