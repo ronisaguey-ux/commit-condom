@@ -12,7 +12,7 @@ const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
 
-const CC = path.join(__dirname, '..', 'bin', 'cc.js');
+const CC = path.join(__dirname, '..', 'dist', 'cc.js');
 
 let pass = 0, fail = 0;
 const t = (name, fn) => {
