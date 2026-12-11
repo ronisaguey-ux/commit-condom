@@ -17,7 +17,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
-const BIN = path.join(ROOT, 'bin', 'cc-wire-machine.js');
+const BIN = path.join(ROOT, 'dist', 'cc-wire-machine.js');
 const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-wire-'));
 const REAL = 'ghp_REALrealrealrealrealrealrealreal1234';
 
