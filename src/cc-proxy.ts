@@ -46,8 +46,11 @@ const gateToken = process.env.CC_GATE_TOKEN
   || (fs.existsSync(gateTokenFile) ? fs.readFileSync(gateTokenFile, 'utf8').trim() : '');
 
 // Chained into the mirror's pre-receive hook: the server-side security gate.
+// CC_SECURITY_GATE is the generic name; CC_FELICITY_GATE is kept so an existing
+// install keeps working without touching its unit files.
 const defaultFelicity = path.join(os.homedir(), '.config', 'agent-hooks', 'bin', 'felicity-gate');
-const felicityGate = process.env.CC_FELICITY_GATE
+const felicityGate = process.env.CC_SECURITY_GATE
+  || process.env.CC_FELICITY_GATE
   || (fs.existsSync(defaultFelicity) ? defaultFelicity : '');
 
 if (!gateToken) {
@@ -55,7 +58,7 @@ if (!gateToken) {
   process.exit(2);
 }
 if (felicityGate && !fs.existsSync(felicityGate)) {
-  process.stderr.write(`cc-proxy: CC_FELICITY_GATE points at ${felicityGate}, which does not exist.\n`);
+  process.stderr.write(`cc-proxy: CC_SECURITY_GATE points at ${felicityGate}, which does not exist.\n`);
   process.exit(2);
 }
 
