@@ -4,22 +4,23 @@
   "description": "A policy-enforcing git push gate: the agent holds a placeholder token, the proxy holds the real PAT, and every push is checked for chunk size, file count, message format and session budget before it reaches GitHub.",
   "type": "commonjs",
   "bin": {
-    "cc": "bin/cc.js",
-    "cc-proxy": "bin/cc-proxy.js"
+    "cc": "bin/cc.ts",
+    "cc-proxy": "bin/cc-proxy.ts"
   },
   "main": "dist/policy.js",
   "engines": {
-    "node": ">=20.12"
+    "node": ">=22.18"
   },
   "scripts": {
     "build": "tsgo -p tsconfig.json",
     "typecheck": "tsgo -p tsconfig.json --noEmit",
-    "test": "GIT_TEMPLATE_DIR=/tmp/opencode/no-hooks CC_NO_MACHINE_POLICY=1 node test/policy.test.js && GIT_TEMPLATE_DIR=/tmp/opencode/no-hooks node test/proxy.test.js && GIT_TEMPLATE_DIR=/tmp/opencode/no-hooks node test/mcp.test.js && node test/wire.test.js && GIT_TEMPLATE_DIR=/tmp/opencode/no-hooks node test/inescapable.test.js && GIT_TEMPLATE_DIR=/tmp/opencode/no-hooks CC_NO_MACHINE_POLICY=1 node test/newrepo.test.js",
-    "test:policy": "GIT_TEMPLATE_DIR=/tmp/opencode/no-hooks CC_NO_MACHINE_POLICY=1 node test/policy.test.js",
-    "test:proxy": "GIT_TEMPLATE_DIR=/tmp/opencode/no-hooks node test/proxy.test.js",
-    "test:mcp": "GIT_TEMPLATE_DIR=/tmp/opencode/no-hooks node test/mcp.test.js",
-    "test:inescapable": "GIT_TEMPLATE_DIR=/tmp/opencode/no-hooks node test/inescapable.test.js",
-    "check": "tsgo -p tsconfig.json --noEmit && node --check bin/cc.js && node --check bin/cc-proxy.js && node --check mcp/server.js"
+    "test": "GIT_TEMPLATE_DIR=/tmp/opencode/no-hooks CC_NO_MACHINE_POLICY=1 node test/policy.test.ts && GIT_TEMPLATE_DIR=/tmp/opencode/no-hooks node test/proxy.test.ts && GIT_TEMPLATE_DIR=/tmp/opencode/no-hooks node test/gitleaks.test.ts && GIT_TEMPLATE_DIR=/tmp/opencode/no-hooks node test/mcp.test.ts && node test/wire.test.ts && GIT_TEMPLATE_DIR=/tmp/opencode/no-hooks node test/inescapable.test.ts && GIT_TEMPLATE_DIR=/tmp/opencode/no-hooks CC_NO_MACHINE_POLICY=1 node test/newrepo.test.ts",
+    "test:policy": "GIT_TEMPLATE_DIR=/tmp/opencode/no-hooks CC_NO_MACHINE_POLICY=1 node test/policy.test.ts",
+    "test:proxy": "GIT_TEMPLATE_DIR=/tmp/opencode/no-hooks node test/proxy.test.ts",
+    "test:mcp": "GIT_TEMPLATE_DIR=/tmp/opencode/no-hooks node test/mcp.test.ts",
+    "test:inescapable": "GIT_TEMPLATE_DIR=/tmp/opencode/no-hooks node test/inescapable.test.ts",
+    "check": "tsgo -p tsconfig.json --noEmit && node --check bin/cc.ts && node --check bin/cc-proxy.ts && node --check bin/cc-wire-machine.ts && node --check mcp/server.ts",
+    "test:gitleaks": "GIT_TEMPLATE_DIR=/tmp/opencode/no-hooks node test/gitleaks.test.ts"
   },
   "keywords": [
     "git",
