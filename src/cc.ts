@@ -190,10 +190,26 @@ function cmdPrePush(): number {
     // rewrite moves the ref and this push is refused with one instruction: push
     // again. The second attempt sends the cleaned history.
     try {
-      const scrubbed = S.scrubRange(repoDir, base, localSha, policy);
-      if (scrubbed.changed) {
-        execFileSync('git', ['-C', repoDir, 'update-ref', update.localRef, scrubbed.head, localSha]);
-        for (const item of scrubbed.removed.slice(0, 5)) {
+      // A single scrubRange pass converges for a message trailer, but a range that mixes a
+      // trailer with a foreign identity can need one pass per kind: the first pass fixes what
+      // its own walk saw, and the commits it rebuilt only become identity-checkable afterwards.
+      // That made the hook abort, rewrite, abort again and rewrite again — three pushes for one
+      // range, each one "run the same push again". Loop until the range is stable (bounded, so a
+      // pathological rewrite cannot spin forever) and move the ref exactly once.
+      let current = localSha;
+      let changed = false;
+      const removed: Array<{ sha: string; line: string }> = [];
+      for (let pass = 0; pass < 4; pass++) {
+        const scrubbed = S.scrubRange(repoDir, base, current, policy);
+        if (!scrubbed.changed) break;
+        changed = true;
+        removed.push(...scrubbed.removed);
+        if (scrubbed.head === current) break;
+        current = scrubbed.head;
+      }
+      if (changed) {
+        execFileSync('git', ['-C', repoDir, 'update-ref', update.localRef, current, localSha]);
+        for (const item of removed.slice(0, 5)) {
           err(`commit-condom: scrubbed from ${item.sha.slice(0, 8)}: ${item.line}`);
         }
         err('commit-condom: history rewritten locally to remove attribution and foreign identity.');
