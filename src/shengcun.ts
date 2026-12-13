@@ -5,20 +5,27 @@
  * shengcun's secret catalogue (its own rules, plus the gitleaks rules it carries with MIT
  * attribution, plus validators and a placeholder filter) scans only the lines a push ADDS. Those
  * lines are pulled from git, labelled with their file and commit, and piped to
- * `shengcun secrets --stdin --json --redact`. A finding is mapped back to the file and commit
- * that introduced it. The secret value is never echoed: the redacted snippet is dropped too.
+ * `python3 -m shengcun_secret_scanner --stdin --json --redact`. A finding is mapped back to the
+ * file and commit that introduced it. The secret value is never echoed: the redacted snippet is
+ * dropped too.
+ *
+ * The detector is its own project, https://github.com/Shengcun-Scanner/shengcun-secret-scanner -
+ * clone it somewhere and point CC_SHENGCUN_HOME at the clone (a checkout needs no install; the
+ * package is pure standard library). See the README for the clone line.
  *
  * FAIL CLOSED, as the gitleaks gate does: if shengcun is enabled and cannot run, cannot be parsed,
  * or errors, that is a violation.
  *
  * Config (policy.shengcun, all optional):
- *   command   argv to run shengcun   default ["python3", "-m", "shengcun.cli"]
- *   cwd       directory the command runs from (the shengcun checkout)   default $SHENGCUN_HOME or ~/Roni_workspace/projects/shengcun/repo/shengcun
+ *   command   argv to run the scanner   default ["python3", "-m", "shengcun_secret_scanner"]
+ *   cwd       the scanner checkout the command runs from; default $CC_SHENGCUN_HOME, then
+ *             $SHENGCUN_HOME, then ~/.local/share/shengcun-secret-scanner
  *   timeout   seconds before the scan is abandoned   default 120
  *   enabled   ignored: shengcun is the default gate; CC_SECRET_SCANNER selects another
  */
 
 import { spawnSync } from 'child_process';
+import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
@@ -34,20 +41,38 @@ export interface ShengcunSettings {
   timeout: number;
 }
 
-const DEFAULT_CWD = path.join(os.homedir(), 'Roni_workspace', 'shengcun');
+/** Where a bare clone of the scanner is expected when nobody says otherwise. */
+const DEFAULT_HOME = path.join(os.homedir(), '.local', 'share', 'shengcun-secret-scanner');
 
-/** The one shengcun subcommand commit-condom may call: secret detection. */
-export const SHENGCUN_SUBCOMMAND = 'secrets';
+/** A directory is a usable scanner checkout when the package is importable from it. */
+export function isScannerHome(dir: string): boolean {
+  if (!dir) return false;
+  return fs.existsSync(path.join(dir, 'shengcun_secret_scanner', '__init__.py'));
+}
+
+/**
+ * The first configured checkout that actually holds the package: CC_SHENGCUN_HOME, SHENGCUN_HOME,
+ * an explicit policy cwd, then the default clone directory. Empty when none of them exist, which
+ * the caller reports as an unavailable gate rather than scanning from the wrong tree.
+ */
+export function resolveHome(configured: string): string {
+  const candidates = [configured, process.env.CC_SHENGCUN_HOME || '', process.env.SHENGCUN_HOME || '', DEFAULT_HOME];
+  for (const dir of candidates) {
+    const real = dir ? path.resolve(dir.replace(/^~(?=$|\/)/, os.homedir())) : '';
+    if (isScannerHome(real)) return real;
+  }
+  return '';
+}
 
 export function settings(policy: Policy = {}): ShengcunSettings {
   const raw: unknown = (policy as Record<string, unknown>).shengcun;
   const block: Record<string, unknown> = typeof raw === 'object' && raw !== null ? raw as Record<string, unknown> : {};
   const command = Array.isArray(block.command) && block.command.length
     ? (block.command as unknown[]).map(String)
-    : ['python3', '-m', 'shengcun.cli'];
-  const cwd = typeof block.cwd === 'string' && block.cwd ? block.cwd : (process.env.SHENGCUN_HOME || DEFAULT_CWD);
+    : ['python3', '-m', 'shengcun_secret_scanner'];
+  const configured = typeof block.cwd === 'string' && block.cwd ? block.cwd : '';
   const timeout = Number(block.timeout) > 0 ? Number(block.timeout) : 120;
-  return { command, cwd, timeout };
+  return { command, cwd: resolveHome(configured), timeout };
 }
 
 /** One added line of the range under review, with where it came from. */
@@ -108,7 +133,9 @@ function unavailable(detail: string): Violation {
     code: 'SHENGCUN_UNAVAILABLE',
     sha: '',
     detail,
-    fix: 'Check policy.shengcun (command, cwd) or SHENGCUN_HOME. This gate fails closed on purpose: an enabled gate that cannot run must not pass.',
+    fix: 'Install the scanner: git clone https://github.com/Shengcun-Scanner/shengcun-secret-scanner.git '
+      + '~/.local/share/shengcun-secret-scanner (or set CC_SHENGCUN_HOME to a clone, or policy.shengcun.cwd). '
+      + 'This gate fails closed on purpose: a gate that cannot run must not pass.',
   };
 }
 
@@ -165,9 +192,16 @@ export function scan(
   const text = added.map((a) => a.text).join('\n');
   // Only shengcun's secret detection is used. Its wider security scanners are not reliable
   // enough to gate a push yet, so this wrapper never invokes another subcommand.
-  const [bin, ...pre] = s.command;
-  const args = [...pre, SHENGCUN_SUBCOMMAND, '--stdin', '--json', '--redact'];
-  const res = spawnSync(bin, args, {
+  if (!s.cwd) {
+    return {
+      enabled: true,
+      ok: false,
+      violations: [unavailable('no shengcun-secret-scanner checkout found (CC_SHENGCUN_HOME, policy.shengcun.cwd or ~/.local/share/shengcun-secret-scanner).')],
+      note: 'shengcun: not installed',
+    };
+  }
+  const [bin, ...args] = s.command;
+  const res = spawnSync(bin, [...args, '--stdin', '--json', '--redact'], {
     input: text,
     encoding: 'utf8',
     cwd: s.cwd,
