@@ -23,6 +23,15 @@
       "10": 5
     }
   },
+  "shengcun": {
+    "command": [
+      "python3",
+      "-m",
+      "shengcun_secret_scanner"
+    ],
+    "cwd": "",
+    "timeout": 120
+  },
   "gitleaks": {
     "enabled": false,
     "binary": "gitleaks",

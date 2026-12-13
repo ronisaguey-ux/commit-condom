@@ -41,15 +41,92 @@ Rules come from a per-repo policy, or from `--policy`. All of them are optional;
 | `max_subject_length` | `72` | to move detail into the body |
 | `chunking.min_commits_for_files` | `{"3":2,"5":3,"10":5}` | how many commits the push needs |
 | `block_diff_patterns` | secret regexes | that a credential must be removed and rotated |
-| `gitleaks.enabled` | `true` | that the scanner found a credential, and where |
+| `shengcun` | on by default | that the scanner found a credential, and where |
+| `gitleaks.enabled` | `false` | the same, via the gitleaks fallback |
 
 Every rejection carries a **fix**, not just a verdict. An agent told only "rejected" retries the
 same monolith; an agent told `git add a.js b.js && git commit -m ...` usually complies.
 
-## The optional second gate: gitleaks
+## The secret gate: shengcun's scanner
 
-The regex net above only knows the shapes someone wrote down. A real scanner is available as a
-second gate, and it is **off by default** — every push must not pay for a scan it did not ask for.
+Every push's added lines are scanned by
+**[shengcun-secret-scanner](https://github.com/Shengcun-Scanner/shengcun-secret-scanner)** — the
+secret detector sliced out of the Shengcun scanner. It is the default gate, it runs locally, and
+it needs no API key and no install step beyond a clone.
+
+Why it beats gitleaks, in one line each:
+
+- provider validators that read the matched value (AWS, GCP, Slack, Stripe, GitHub, …) instead of
+  trusting a prefix, so more real keys are confirmed and fewer placeholders are reported;
+- extra rule packs for CI/CD files, cloud config, payment and AI providers, plus a port of
+  gitleaks' own generic-key rule — a superset of what gitleaks catches today;
+- entropy checks on `key = "..."` assignments, with the threshold in the scanner's `config.py`;
+- test/fixture path suppression and placeholder/template filters, so a fixtures corpus does not
+  drown the real finding;
+- redaction in the output, so the secret value never reaches a log or an agent transcript.
+
+### Point commit-condom at it
+
+```sh
+git clone https://github.com/Shengcun-Scanner/shengcun-secret-scanner.git \
+  ~/.local/share/shengcun-secret-scanner
+```
+
+That is the whole setup — the default location is where the gate already looks, the scanner is
+pure standard library, and Python 3.10+ is the only requirement. A checkout elsewhere works too:
+
+```sh
+export CC_SHENGCUN_HOME=/path/to/shengcun-secret-scanner   # or SHENGCUN_HOME
+```
+
+Resolution order for the checkout: `CC_SHENGCUN_HOME`, `SHENGCUN_HOME`, `policy.shengcun.cwd`,
+then `~/.local/share/shengcun-secret-scanner`. No checkout found is a **rejection** with the clone
+line in the fix, never a silent pass.
+
+```json
+{
+  "shengcun": {
+    "command": ["python3", "-m", "shengcun_secret_scanner"],
+    "cwd": "",
+    "timeout": 120
+  }
+}
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `command` | `["python3","-m","shengcun_secret_scanner"]` | argv to run the scanner |
+| `cwd` | `""` | checkout to run from; empty means the resolution order above |
+| `timeout` | `120` | seconds before the scan is abandoned |
+
+`CC_SECRET_SCANNER` selects the gate:
+
+| Value | Effect |
+|---|---|
+| `shengcun` (default) | shengcun's secret scanner over the added lines |
+| `gitleaks` | the gitleaks gate instead (below) |
+| `off` | no secret scan; the log records that it was switched off deliberately |
+
+The scan runs on the same range the push is validating, and in `commit-msg` on the staged index, so
+the secret is caught before the commit exists. Findings name the rule, the file and the line, and
+never echo the value. A finding at `HIGH` or above blocks the push outright. A finding shengcun
+grades `LOW` — a fixture, a document, a test vector — is still a rejection, but a deliberate
+recorded override clears it for that one commit:
+
+```sh
+cc override --repo <repo> --sha <sha> --lang secret-low --reason "test vector, not a live key"
+```
+
+**It fails closed.** A missing checkout, an unrunnable command, a timeout, or output that is not a
+findings list is a rejection. A gate that silently degrades to "no findings" is worse than no gate,
+because it is trusted.
+
+### gitleaks, as a documented fallback
+
+gitleaks still works if you want it — `CC_SECRET_SCANNER=gitleaks`, or set `gitleaks.enabled` in
+the policy — but shengcun's scanner is the recommendation: it carries a superset of gitleaks'
+rules plus the validators above, which means more detections and fewer false positives on the same
+push.
 
 ```json
 {
@@ -64,29 +141,16 @@ second gate, and it is **off by default** — every push must not pay for a scan
 
 | Key | Default | Meaning |
 |---|---|---|
-| `enabled` | `false` | turn the gate on for this policy |
+| `enabled` | `false` | turn the gitleaks gate on |
 | `binary` | `gitleaks` | path or name on `PATH` |
 | `config` | `""` | TOML config carrying allowlists; empty means gitleaks' own rules plus `<repo>/.gitleaks.toml` |
 | `timeout` | `120` | seconds before the scan is abandoned |
 | `extra_args` | `[]` | extra CLI flags, e.g. `["--max-decode-depth","0"]` |
 
-`CC_GITLEAKS=1` forces the gate on and `CC_GITLEAKS=0` forces it off, whatever the policy says —
-useful for one push without editing a registry you may not own. The scan runs on the same range
-the push is validating, and in `commit-msg` on the staged index so the secret is caught before the
-commit exists.
-
-**It fails closed.** Enabled but unrunnable — binary missing, a range git cannot resolve, a
-non-zero exit that is not "leaks found" — is a rejection, not a pass. A gate that silently
-degrades to "no findings" is worse than no gate, because it is trusted.
-
-Findings name the rule id, the file and the line, and **never echo the secret** — the rejection
-goes into logs and agent transcripts. The verdict is one-way: gitleaks can add violations to the
-regex gate's result, never remove one. To clear a false positive, add an allowlist entry to the
-config named in `policy.gitleaks.config` or a `gitleaks:allow` comment on the line; do not disable
-the gate.
-
-Install: `brew install gitleaks`, or a release binary from
-<https://github.com/gitleaks/gitleaks/releases> (single static binary, no runtime).
+`CC_GITLEAKS=1` forces it on and `CC_GITLEAKS=0` forces it off. To clear a false positive, add an
+allowlist entry to the config named in `policy.gitleaks.config` or a `gitleaks:allow` comment on
+the line; do not disable the gate. Install: `brew install gitleaks`, or a static binary from
+<https://github.com/gitleaks/gitleaks/releases>.
 
 ## Making the policy unskipable
 
@@ -112,7 +176,7 @@ The registry is for per-repo overrides. The everyday model is smaller than that:
 3. **Every agent gets a dummy PAT** — a token that is deliberately not real:
 
    ```sh
-   node bin/cc-wire-machine.js agent            # writes the dummy into ~/.git-credentials
+   node bin/cc-wire-machine.ts agent            # writes the dummy into ~/.git-credentials
    ```
 
    Git sends the dummy to the proxy, which ignores the client's credential and forwards with the
@@ -128,7 +192,7 @@ fatal: Authentication failed
 ```
 
 So the only way an agent can push is through the proxy, and the proxy enforces the rules. Verified
-live and in `test/wire.test.js` and `test/inescapable.test.js`.
+live and in `test/wire.test.ts` and `test/inescapable.test.ts`.
 
 **Residual, stated plainly:** the real PAT file is mode 600 owned by the same user the agent runs
 as. An agent that reads arbitrary local files despite instructions could still find it. Keeping
@@ -141,7 +205,7 @@ it does not replace an account boundary.
 ```sh
 git clone https://github.com/ronisaguey-ux/commit-condom && cd commit-condom
 # 1. the gate (holds the real PAT — never give this to the agent)
-CC_PAT=ghp_your_real_token node bin/cc-proxy.js --port 8877 --policy ./policy.example.json
+CC_PAT=ghp_your_real_token node bin/cc-proxy.ts --port 8877 --policy ./policy.example.json
 ```
 
 Then, in the agent's clone, point the remote at the proxy instead of GitHub:
@@ -161,7 +225,7 @@ Optional, for an agent you can modify: install the fast local mirror of the gate
 guard, so the agent learns about a bad commit at the command instead of at the push.
 
 ```sh
-node bin/cc.js install-hooks --repo /path/to/agent/clone
+node bin/cc.ts install-hooks --repo /path/to/agent/clone
 ln -s "$PWD/bin/git-guard.sh" /path/to/sandbox/bin/git   # refuses --no-verify, core.hooksPath, ...
 export GIT_CONFIG_PARAMETERS="'core.hooksPath=/dev/null'"  # neutralise, do not rely on
 ```
@@ -180,7 +244,7 @@ so a plan that satisfies the tools will pass the gate.
 | `cc_audit` | the session ledger, hash-verified |
 
 ```
-node mcp/server.js    # stdio MCP server, no dependencies
+node mcp/server.ts    # stdio MCP server, no dependencies
 ```
 
 ## The ledger
@@ -226,9 +290,9 @@ To make one machine obtain its GitHub credential *only* through this proxy:
 mkdir -p ~/.config/commit-condom && printf 'CC_PAT=%s\n' "$YOUR_PAT" > ~/.config/commit-condom/pat.env
 chmod 600 ~/.config/commit-condom/pat.env
 # 2. route everything through it
-node bin/cc-wire-machine.js install
-node bin/cc-wire-machine.js status     # confirms: rewrites set, service up, PAT not in the store
-node bin/cc-wire-machine.js revert     # undo, restoring the previous credential store
+node bin/cc-wire-machine.ts install
+node bin/cc-wire-machine.ts status     # confirms: rewrites set, service up, PAT not in the store
+node bin/cc-wire-machine.ts revert     # undo, restoring the previous credential store
 ```
 
 `install` rewrites every `https://github.com/` URL to the proxy and removes the token from
@@ -246,14 +310,14 @@ Two things it does **not** do, by design:
 ## Layout
 
 ```
-bin/cc.js            the CLI the hooks and MCP call
-bin/cc-proxy.js      the proxy entry point (holds the real PAT)
+bin/cc.ts            the CLI the hooks and MCP call
+bin/cc-proxy.ts      the proxy entry point (holds the real PAT)
 bin/git-guard.sh     git shim for the agent's PATH (fast feedback on a bypass attempt)
-src/policy.js        the policy engine (pure rules over commit metadata)
-src/proxy.js         git smart HTTP: mirror, gate, forward
-src/config.js        policy loading and defaults
-src/ledger.js        hash-chained session ledger
-mcp/server.js        MCP tools
+src/policy.ts        the policy engine (pure rules over commit metadata)
+src/proxy.ts         git smart HTTP: mirror, gate, forward
+src/config.ts        policy loading and defaults
+src/ledger.ts        hash-chained session ledger
+mcp/server.ts        MCP tools
 hooks/               (installed by `cc install-hooks`)
 ```
 
