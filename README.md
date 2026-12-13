@@ -39,6 +39,8 @@ Rules come from a per-repo policy, or from `--policy`. All of them are optional;
 | `max_diff_lines` | `400` | to split by concern, or use `git add -p` |
 | `require_conventional` | `true` | `type(scope): what (why)`, with the allowed types |
 | `max_subject_length` | `72` | to move detail into the body |
+| `new_repo_max_files` | `150` | relaxed file ceiling for a repo's first push (no history yet) |
+| `new_repo_max_lines` | `15000` | relaxed diff ceiling for a repo's first push |
 | `chunking.min_commits_for_files` | `{"3":2,"5":3,"10":5}` | how many commits the push needs |
 | `block_diff_patterns` | secret regexes | that a credential must be removed and rotated |
 | `shengcun` | on by default | that the scanner found a credential, and where |
@@ -229,6 +231,23 @@ node bin/cc.ts install-hooks --repo /path/to/agent/clone
 ln -s "$PWD/bin/git-guard.sh" /path/to/sandbox/bin/git   # refuses --no-verify, core.hooksPath, ...
 export GIT_CONFIG_PARAMETERS="'core.hooksPath=/dev/null'"  # neutralise, do not rely on
 ```
+
+## Configuration
+
+Every value the proxy needs has an environment override; defaults match a stock install.
+
+| variable | default | meaning |
+| --- | --- | --- |
+| `CC_PAT` / `GITHUB_PAT` | — | the real upstream token (or set `CC_PAT_FILE`) |
+| `CC_PAT_FILE` | — | file holding the real token, mode 600 |
+| `CC_GATE_TOKEN` / `CC_GATE_TOKEN_FILE` | `~/.config/agent-hooks/gate-token` | the shared placeholder the agent presents |
+| `CC_SECURITY_GATE` | `~/.config/agent-hooks/bin/felicity-gate` if present | server-side security gate chained after the structure gate; `CC_FELICITY_GATE` is the legacy spelling and still wins if set |
+| `CC_PORT` / `CC_HOST` | `8877` / `127.0.0.1` | where the proxy listens |
+| `CC_UPSTREAM` | `https://github.com` | upstream git host |
+| `CC_DATA` | `~/.commit-condom` | mirrors, ledger and registry live here |
+| `CC_POLICY` / `CC_HOME` | — | extra policy file / machine-wide policy directory |
+| `CC_ALLOW_REWRITE` | — | comma-separated `owner/repo` pairs allowed to rewrite history |
+| `CC_GITLEAKS` | policy's `gitleaks.enabled` | `1` forces the scanner on, `0` forces it off |
 
 ## MCP tools (the cooperative path)
 
