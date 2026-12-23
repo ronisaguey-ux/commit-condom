@@ -110,6 +110,29 @@ export function parseAdded(patch: string): AddedLine[] {
   return out;
 }
 
+/** Half the scanner's default 8 MiB stdin limit, so a batch always fits with room for its newline. */
+const MAX_BATCH_BYTES = 4 * 1024 * 1024;
+/** A single added line longer than this is scanned as overlapping windows instead of one blob. */
+const MAX_SEGMENT_CHARS = 1024 * 1024;
+const SEGMENT_OVERLAP = 256;
+
+interface Segment { text: string; src: AddedLine }
+
+/** Added lines as scanner-safe segments: normal lines pass through, oversized ones are windowed. */
+export function segmentsFor(added: AddedLine[]): Segment[] {
+  const out: Segment[] = [];
+  for (const line of added) {
+    if (line.text.length <= MAX_SEGMENT_CHARS) {
+      out.push({ text: line.text, src: line });
+      continue;
+    }
+    for (let i = 0; i < line.text.length; i += MAX_SEGMENT_CHARS - SEGMENT_OVERLAP) {
+      out.push({ text: line.text.slice(i, i + MAX_SEGMENT_CHARS), src: line });
+    }
+  }
+  return out;
+}
+
 function diffText(repoDir: string, base: string, head: string, staged: boolean): { patch: string; ok: boolean; detail: string } {
   const args = staged
     ? ['-C', repoDir, 'diff', '--cached', '-U0', '--no-color', '--no-ext-diff']
@@ -189,7 +212,12 @@ export function scan(
   const added = parseAdded(d.patch);
   if (added.length === 0) return { enabled: true, ok: true, violations: [], note: 'shengcun: nothing added' };
 
-  const text = added.map((a) => a.text).join('\n');
+  // The scanner refuses a blob over its --max-bytes (8 MiB by default) and exits BEFORE reading
+  // the rest, so a single spawn on a big push dies with EPIPE. A 10 MiB fixture committed in one
+  // test is exactly that case, and this gate failing closed turned it into a blocked commit. Split
+  // the added lines into bounded batches instead, and split an oversized single line into
+  // overlapping windows so a credential straddling a window edge is still matched.
+  const segments = segmentsFor(added);
   // Only shengcun's secret detection is used. Its wider security scanners are not reliable
   // enough to gate a push yet, so this wrapper never invokes another subcommand.
   if (!s.cwd) {
@@ -201,37 +229,55 @@ export function scan(
     };
   }
   const [bin, ...args] = s.command;
-  const res = spawnSync(bin, [...args, '--stdin', '--json', '--redact'], {
-    input: text,
-    encoding: 'utf8',
-    cwd: s.cwd,
-    env: { ...process.env, PYTHONPATH: s.cwd, PYTHONWARNINGS: 'ignore' },
-    timeout: s.timeout * 1000,
-    maxBuffer: 64 * 1024 * 1024,
-  });
+  const findings: Array<{ finding: ShengcunFinding; origin?: AddedLine }> = [];
+  for (let at = 0; at < segments.length;) {
+    const batch: Segment[] = [];
+    let bytes = 0;
+    while (at < segments.length) {
+      const size = Buffer.byteLength(segments[at].text, 'utf8') + 1;
+      if (batch.length && bytes + size > MAX_BATCH_BYTES) break;
+      batch.push(segments[at]);
+      bytes += size;
+      at += 1;
+    }
+    // No --redact: the redacted echo is discarded here, and it doubled the scanner's work on
+    // large blobs. Only the JSON findings array is read.
+    const res = spawnSync(bin, [...args, '--stdin', '--json', '--max-bytes', String(MAX_BATCH_BYTES * 2)], {
+      input: batch.map((x) => x.text).join('\n'),
+      encoding: 'utf8',
+      cwd: s.cwd,
+      env: { ...process.env, PYTHONPATH: s.cwd, PYTHONWARNINGS: 'ignore' },
+      timeout: s.timeout * 1000,
+      maxBuffer: 64 * 1024 * 1024,
+    });
 
-  if (res.error && (res.error as NodeJS.ErrnoException).code === 'ENOENT') {
-    return { enabled: true, ok: false, violations: [unavailable(`shengcun command "${bin}" is not runnable.`)], note: 'shengcun: missing' };
-  }
-  if (res.error && (res.error as NodeJS.ErrnoException).code === 'ETIMEDOUT') {
-    return { enabled: true, ok: false, violations: [unavailable(`shengcun did not finish within ${s.timeout}s.`)], note: 'shengcun: timeout' };
-  }
-  if (res.error) {
-    return { enabled: true, ok: false, violations: [unavailable(`shengcun could not run: ${res.error.message}`)], note: 'shengcun: error' };
-  }
+    if (res.error && (res.error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return { enabled: true, ok: false, violations: [unavailable(`shengcun command "${bin}" is not runnable.`)], note: 'shengcun: missing' };
+    }
+    if (res.error && (res.error as NodeJS.ErrnoException).code === 'ETIMEDOUT') {
+      return { enabled: true, ok: false, violations: [unavailable(`shengcun did not finish within ${s.timeout}s.`)], note: 'shengcun: timeout' };
+    }
+    if (res.error) {
+      return { enabled: true, ok: false, violations: [unavailable(`shengcun could not run: ${res.error.message}`)], note: 'shengcun: error' };
+    }
 
-  let findings: ShengcunFinding[];
-  try {
-    findings = extractFindings(String(res.stdout || ''));
-  } catch {
-    return { enabled: true, ok: false, violations: [unavailable(`shengcun exited ${res.status} with output that is not a findings list; refusing to treat that as a pass.`)], note: 'shengcun: unparsable' };
+    let got: ShengcunFinding[];
+    try {
+      got = extractFindings(String(res.stdout || ''));
+    } catch {
+      return { enabled: true, ok: false, violations: [unavailable(`shengcun exited ${res.status} with output that is not a findings list; refusing to treat that as a pass.`)], note: 'shengcun: unparsable' };
+    }
+    for (const f of got) {
+      const n = Number(f.line_number);
+      const seg = Number.isFinite(n) && n >= 1 && n <= batch.length ? batch[n - 1] : undefined;
+      findings.push({ finding: f, origin: seg?.src });
+    }
   }
 
   const violations: Violation[] = [];
   const seen = new Set<string>();
-  for (const f of findings) {
-    const n = Number(f.line_number);
-    const origin = Number.isFinite(n) && n >= 1 && n <= added.length ? added[n - 1] : undefined;
+  for (const { finding, origin } of findings) {
+    const f = finding;
     const where = origin
       ? `${origin.file}:${origin.line}${origin.commit ? ` @ ${origin.commit}` : ' (staged)'}`
       : 'an added line';
