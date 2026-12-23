@@ -13,7 +13,7 @@
  *
  * Config (policy.shengcun, all optional):
  *   command   argv to run shengcun   default ["python3", "-m", "shengcun.cli"]
- *   cwd       directory the command runs from (the shengcun checkout)   default $SHENGCUN_HOME or ~/Roni_workspace/shengcun
+ *   cwd       directory the command runs from (the shengcun checkout)   default $SHENGCUN_HOME or ~/Roni_workspace/projects/shengcun/repo/shengcun
  *   timeout   seconds before the scan is abandoned   default 120
  *   enabled   ignored: shengcun is the default gate; CC_SECRET_SCANNER selects another
  */
